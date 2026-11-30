@@ -802,6 +802,7 @@
     <div class="warning-banner" id="gfa-warning" hidden style="margin-bottom:16px;"></div>
     <div class="kpi-grid" id="gfa-kpi-grid" style="margin-bottom:24px;"></div>
 
+    <div id="gfa-campaign-block">
     <h3 class="sub-h sub-anchor" id="gfa-campaign">GFA 캠페인별 성과</h3>
     <div class="table-scroll" style="margin-bottom:24px;">
       <table id="gfa-campaign-table">
@@ -819,6 +820,7 @@
         </tr></thead>
         <tbody></tbody>
       </table>
+    </div>
     </div>
 
     <div id="gfa-product-block" class="sub-anchor" hidden>
@@ -2426,6 +2428,8 @@
   const logoEl = $('brand-logo');
   if (logoEl && logoEl.getAttribute('src') && !logoEl.getAttribute('src').startsWith('__')) logoEl.hidden = false;
   const GFA_ON = !!(DATA.gfa && DATA.gfa.available);
+  // 검색광고 파일 없이 GFA만 넣은 보고서: 매체 이름과 데이터 출처에 '검색광고'를 쓰지 않는다 (2.051). 제목은 Build-AdReport.ps1의 $gfaOnly
+  const GFA_ONLY = GFA_ON && !SEC.placement && !DATA.naverCampaignOnly && !SEC.keyword && !SEC.hourly && !SEC.region && !SEC.dow && !(DATA.convDetail || []).length;
   const byCampaignType = DATA.byCampaignType || [];
   const typeNames = byCampaignType.map(t=>t.type);
   $('summary-sub').textContent = typeNames.length ? '해당 기간 전체 캠페인(' + typeNames.join(' + ') + ') 합계' : '해당 기간 전체 합계';
@@ -2644,7 +2648,10 @@
     // GFA 요약 칸은 '표시 항목' 설정과 관계없이 모두 보여준다 (기존 보고서와 같음)
     const gfaKpis = overviewKpis(g.overview);
     renderKpis('gfa-kpi-grid', LEAD ? gfaKpis : gfaKpis.filter(r => r[0] !== 'cvr' && r[0] !== 'cpa'), { all: !LEAD, quiet: true });
-    createTable('gfa-campaign-table', g.byCampaign, { muted: ['objective'] });
+    // 캠페인 컬럼 없이 광고 계정 단위로만 받은 GFA 보고서는 캠페인별 부분을 통째로 숨긴다 (2.050)
+    const gfaHasCampaign = !!(g.byCampaign && g.byCampaign.length);
+    $('gfa-campaign-block').hidden = !gfaHasCampaign;
+    if (gfaHasCampaign) createTable('gfa-campaign-table', g.byCampaign, { muted: ['objective'] });
     // 상품 성과 보고서를 함께 넣은 경우에만: 구매완료 전환이 있었던 상품 목록
     if (g.productCount){
       $('gfa-product-block').hidden = false;
@@ -2663,7 +2670,7 @@
       $('gfa-daily-block').hidden = true;
     }
     // 상단 메뉴: GFA는 내용이 길어 소제목별로 바로 갈 수 있게 나눠 보여준다 (내용이 없는 항목은 숨김).
-    $('nav-gfa-campaign').hidden = false;
+    $('nav-gfa-campaign').hidden = !gfaHasCampaign;
     $('nav-gfa-product').hidden = $('gfa-product-block').hidden;
     $('nav-gfa-daily').hidden = $('gfa-daily-block').hidden;
     $('nav-gfa-segment').hidden = !g.bySegment.length;
@@ -3365,8 +3372,8 @@
     if (SEC.region) usedSources.push('지역별');
     if (SEC.dow) usedSources.push('요일_일자_기기별');
     if ((DATA.convDetail || []).length) usedSources.push('전환유형');
-    const sourceLine = '네이버 검색광고 다차원보고서 CSV (' + usedSources.join(', ') + ')'
-      + (SEC.gfa ? ' + 네이버GFA 보고서 CSV' : '')
+    const sourceLine = (GFA_ONLY ? '네이버 GFA 보고서 CSV' : '네이버 검색광고 다차원보고서 CSV (' + usedSources.join(', ') + ')'
+      + (SEC.gfa ? ' + 네이버GFA 보고서 CSV' : ''))
       + ', 매체별 자체 다운로드 파일 기준.';
     const dq = DATA.dataQuality || {};
     const noteLines = [];
@@ -3383,7 +3390,7 @@
 
   // ---------- 매체 선택 (2개 이상 매체가 있을 때만 드롭다운 노출) ----------
   function mediaTabLabel(key){
-    return { all: '전체 매체 통합', naver: GFA_ON ? '네이버 검색광고 + GFA' : '네이버 검색광고', google: '구글', meta: '메타',
+    return { all: '전체 매체 통합', naver: GFA_ONLY ? '네이버 GFA' : GFA_ON ? '네이버 검색광고 + GFA' : '네이버 검색광고', google: '구글', meta: '메타',
              gmarket: '지마켓', auction: '옥션', elevenst: '11번가', ohouse: '오늘의집' }[key];
   }
   const PANEL_IDS = { all: 'panel-all', naver: 'panel-naver', google: 'panel-google', meta: 'panel-meta', gmarket: 'panel-gmarket', auction: 'panel-auction', elevenst: 'panel-elevenst', ohouse: 'panel-ohouse' };

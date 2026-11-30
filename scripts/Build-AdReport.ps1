@@ -1462,6 +1462,7 @@ if ($gfaAvailable) {
     $gfaSegmentAgg = @{}
     $gfaDateAgg = @{}
     $gfaChannel = New-Channel
+    $gfaHasCampaign = (@(@($gfa.Rows)[0].PSObject.Properties.Name) -contains '캠페인 이름')
 
     foreach ($r in $gfa.Rows) {
         $imp = ToNum $r.'노출수'; $clk = ToNum $r.'클릭수'; $cost = ToNum $r.'총비용'
@@ -1470,13 +1471,17 @@ if ($gfaAvailable) {
         Add-Agg -Agg $gfaTotalAgg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
         [AdFast]::AddChannelRow($gfaChannel, $r.'캠페인 목적', $r.'캠페인 이름', $r.'기간', $imp, $clk, $cost, $conv, $rev)
 
-        $cname = $r.'캠페인 이름'
-        if (-not $gfaCampaignAgg.ContainsKey($cname)) {
-            $objective = $r.'캠페인 목적'
-            if (-not $objective) { $objective = '' }
-            $gfaCampaignAgg[$cname] = @{ agg = (New-Agg); objective = $objective; id = $r.'캠페인 ID' }
+        # 광고 계정 단위로 받은 보고서(광고 계정 이름 · 기간 · 연령 및 성별)에는 캠페인 컬럼이 없다.
+        # 없는 컬럼은 $null이라 그대로 ContainsKey에 넣으면 오류로 멈춘다 (2.050). 이때는 캠페인별 집계를 비워 둔다 (화면에서 그 부분을 숨김)
+        if ($gfaHasCampaign) {
+            $cname = "$($r.'캠페인 이름')"
+            if (-not $gfaCampaignAgg.ContainsKey($cname)) {
+                $objective = $r.'캠페인 목적'
+                if (-not $objective) { $objective = '' }
+                $gfaCampaignAgg[$cname] = @{ agg = (New-Agg); objective = $objective; id = $r.'캠페인 ID' }
+            }
+            Add-Agg -Agg $gfaCampaignAgg[$cname].agg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
         }
-        Add-Agg -Agg $gfaCampaignAgg[$cname].agg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
 
         # '연령 및 성별' 없이 캠페인 단위로만 받은 보고서는 연령·성별 집계를 비워 둔다 (화면에서 그 부분을 숨김)
         $seg = $r.'연령 및 성별'
@@ -1493,6 +1498,8 @@ if ($gfaAvailable) {
             Add-Agg -Agg $gfaDateAgg[$d] -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
         }
     }
+
+    if (-not $gfaHasCampaign) { $gfaChannel.camp.Clear(); $gfaChannel.campDay.Clear() }   # 이름 없는 캠페인 한 줄이 남지 않게 (합계와 일별은 그대로)
 
     $gfaOverview = Metrics-FromAgg $gfaTotalAgg
 
@@ -2789,7 +2796,9 @@ if ($TemplatePath) {
     $productLabel = if ($mediaCount -ge 2) {
         "광고 성과 보고서"
     } elseif ($naverAvailable) {
-        if ($gfaAvailable) { "네이버 광고(검색광고+GFA) 성과 보고서" } else { "네이버 검색광고 성과 보고서" }
+        # 검색광고 파일 없이 GFA만 넣었으면 '검색광고'를 쓰지 않는다 (2.051). 화면의 GFA_ONLY와 같은 조건
+        $gfaOnly = $gfaAvailable -and -not ($hasPlacement -or $hasKeyword -or $hasHourly -or $hasRegion -or $hasDow -or $convDetail)
+        if ($gfaOnly) { "네이버 GFA 성과 보고서" } elseif ($gfaAvailable) { "네이버 광고(검색광고+GFA) 성과 보고서" } else { "네이버 검색광고 성과 보고서" }
     } elseif ($gmarketAvailable) {
         "지마켓 성과 보고서"
     } elseif ($auctionAvailable) {
