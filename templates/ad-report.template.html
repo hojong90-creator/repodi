@@ -2020,7 +2020,7 @@
   }
 
   function sortTable(t, key){
-    if (t.sortKey === key) t.sortDir = -t.sortDir; else { t.sortKey = key; t.sortDir = -1; }
+    if (t.sortKey === key) t.sortDir = -t.sortDir; else { t.sortKey = key; t.sortDir = key === 'weekday' ? 1 : -1; }   // 요일은 처음 누르면 월~일 (2.052)
     sortRows(t);
     Array.from(t.head.rows[0].cells).forEach(th => th.classList.toggle('sorted', t.cols[+th.dataset.col].key === key));
     buildRows(t);
@@ -2030,6 +2030,7 @@
     const key = t.sortKey, d = t.sortDir;
     t.rows.sort((a, b) => {
       const av = a[key], bv = b[key];
+      if (key === 'weekday') return d * ('월화수목금토일'.indexOf(av) - '월화수목금토일'.indexOf(bv));   // 가나다순이 아니라 월~일
       if (typeof av === 'string') return d * COLLATOR.compare(av, bv);
       // 원화 줄과 달러 줄은 금액을 견줄 수 없어 통화별로 묶어서 정렬한다
       if (a.currency !== b.currency && (key === 'cost' || key === 'cpc' || key === 'cpa' || key === 'costShare')) return a.currency === 'USD' ? 1 : -1;

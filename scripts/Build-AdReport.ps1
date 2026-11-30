@@ -1607,7 +1607,7 @@ if ($hasDow) {
     })
     $byDate = @($byDate | Sort-Object -Property date)
 
-    $weekdayOrder = @('일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일')
+    $weekdayOrder = @('월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일')   # 요일은 어디서나 월~일 순 (2.052)
     $byWeekday = @(foreach ($k in $weekdayOrder) {
         if ($weekdayAgg.ContainsKey($k)) {
             $m = Metrics-FromAgg $weekdayAgg[$k]
