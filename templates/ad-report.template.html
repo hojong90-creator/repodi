@@ -163,7 +163,12 @@ section .section-sub{color:var(--ink-muted);font-size:calc(13px * var(--fs-mult)
   .kpi-hero .value-2{font-size:calc(13px * var(--fs-mult));color:var(--hero-sub);margin-top:2px;}
 .kpi-strip{display:flex;flex-wrap:wrap;gap:12px 0;margin-top:14px;padding:16px 8px;overflow:hidden;background:var(--surface);border-radius:18px;box-shadow:var(--panel-shadow);}
 .kpi-strip .kpi-tile{flex:1 1 130px;padding:0 16px;box-shadow:-1px 0 0 var(--border);}
-  .kpi-strip .kpi-tile:first-child{box-shadow:none;}
+  .kpi-strip .kpi-tile:first-child, .kpi-strip .kpi-tile.blank{box-shadow:none;}
+  .kpi-strip.rows{display:block;}
+  .kpi-strip .kpi-row{display:flex;}
+  .kpi-strip .kpi-row + .kpi-row{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);}
+  .kpi-strip .kpi-row .kpi-tile{flex:1 1 0;min-width:0;}
+  @media screen and (max-width:760px){ .kpi-strip .kpi-row{flex-wrap:wrap;gap:12px 0;} .kpi-strip .kpi-row .kpi-tile{flex:1 1 40%;} .kpi-strip .kpi-tile.blank{display:none;} }
   .kpi-strip .label{font-size:calc(12px * var(--fs-mult));color:var(--ink-muted);}
 .kpi-strip .value{font-size:calc(18px * var(--fs-mult));font-weight:700;letter-spacing:-.015em;color:var(--ink);font-variant-numeric:tabular-nums;}
   .kpi-strip .value small{font-size:calc(12px * var(--fs-mult));font-weight:600;color:var(--ink-faint);margin-left:2px;}
@@ -207,7 +212,8 @@ section .section-sub{color:var(--ink-muted);font-size:calc(13px * var(--fs-mult)
   .compare-card .ctype-name{font-weight:700;font-size:calc(14px * var(--fs-mult));overflow:hidden;text-overflow:ellipsis;}
 .compare-row{display:flex;justify-content:center;align-items:center;min-height:46px;padding:0 14px;border-top:1px solid var(--border);white-space:nowrap;}
 .compare-card.lab .ctype, .compare-card.lab .compare-row{background:var(--head-bg);border-top:none;}
-  .compare-row .k{color:var(--ink-muted);font-size:calc(12.5px * var(--fs-mult));font-weight:600;}
+  .th2{display:inline-block;text-align:center;}   /* 두 줄 머리글: '총'이 아랫줄 이름의 가운데에 오게 (2.056) */
+  .compare-row .k{text-align:center;color:var(--ink-muted);font-size:calc(12.5px * var(--fs-mult));font-weight:600;}
     /* 값은 칸 가운데(머리글 이름과 같은 줄)에 둔다. 오른쪽에 붙이면 비교할 매체가 둘뿐일 때 칸 왼쪽이 크게 비어 보였다 (2026-11-04 사용자) */
   .compare-row .v{font-weight:500;font-size:calc(13.5px * var(--fs-mult));padding:2px 10px;border-radius:999px;}
   /* 칸마다 가장 좋은 값: 굵기만 다르면 다른 값과 잘 구분되지 않아 초록 바탕을 깐다 */
@@ -867,7 +873,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
 
     <div id="gfa-product-block" class="sub-anchor" hidden>
       <h3 class="sub-h">GFA 상품별 성과</h3>
-      <div class="section-sub">구매완료 전환이 1건 이상 발생한 상품 <span id="gfa-product-shown">0</span>개, 전환매출액순 (전체 <span id="gfa-product-count">0</span>개 상품 중)</div>
+      <div class="section-sub"><span id="gfa-product-basis">구매완료 전환</span>이 1건 이상 발생한 상품 <span id="gfa-product-shown">0</span>개, 전환매출액순 (전체 <span id="gfa-product-count">0</span>개 상품 중)</div>
       <div class="table-scroll" style="margin-bottom:24px;">
         <table id="gfa-product-table">
           <thead><tr>
@@ -1459,12 +1465,14 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     t.cost = m;
     t.cpc = t.clicks > 0 ? Math.round(m / t.clicks) : 0;
     t.roas = Math.round(t.revenue / m * 10000) / 100;
+    if (typeof t.revTotal === 'number') t.roasTotal = Math.round(t.revTotal / m * 10000) / 100;
     t.manualCost = true;
     if (DATA.overview){
       const o = DATA.overview;
       o.cost += m;
       o.cpc = o.clicks > 0 ? Math.round(o.cost / o.clicks) : 0;
       o.roas = o.cost > 0 ? Math.round(o.revenue / o.cost * 10000) / 100 : 0;
+      if (typeof o.revTotal === 'number') o.roasTotal = o.cost > 0 ? Math.round(o.revTotal / o.cost * 10000) / 100 : 0;
     }
     // 통합 화면과 캠페인별 표도 같은 금액을 쓴다. 그 유형의 캠페인이 하나일 때만 캠페인 줄에도 넣는다.
     const ch = CHANNELS.find(c => c.key === (t.type === 'GFA' ? 'gfa' : 'naver'));
@@ -1489,10 +1497,38 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   // 통합 보고서를 '키워드' 항목으로 받았으면 검색어 표의 이름을 '키워드'로 바꿔 보여준다.
   const KW_DIM = DATA.keywordDimension || '검색어';
   const VISIBLE_METRICS = edited('visibleMetrics');
-  function isMetricVisible(key){
-    if (!(key in VISIBLE_METRICS)) return true;
-    return VISIBLE_METRICS[key] !== false;
+  // ---------- 구매완료 / 총 전환 (2.054) ----------
+  // 네이버(검색광고, GFA)는 구매완료(conversions, revenue, roas)와 총 전환(convTotal, revTotal, roasTotal)이 따로 있다. 총 전환은 파일에 그 항목이 있을 때만 숫자이고, 없으면 null이다.
+  // 총 전환을 켜면 그것을 기준으로 요약 띠, 차트의 전환 선, 포인트 문구, 전환 상태를 보인다. 켜지 않으면 예전 화면과 같다.
+  const TOTAL_OF = { conversions: 'convTotal', revenue: 'revTotal', roas: 'roasTotal' };
+  const TOTAL_KEYS = ['convTotal', 'revTotal', 'roasTotal'];
+  const isNum = v => typeof v === 'number';
+  const hasTotal = r => isNum(r.convTotal) || isNum(r.revTotal);
+  const HAS_TOTAL = !LEAD && (CHANNELS.some(c => hasTotal(c.overview)) || (DATA.hourly || []).some(hasTotal) || (DATA.topKeywordsByCost || []).slice(0, 1).some(hasTotal));
+  const totalOn = key => !LEAD && VISIBLE_METRICS[key] === true;
+  const TOTAL_ON = HAS_TOTAL && TOTAL_KEYS.some(totalOn);
+  const CT_ON = HAS_TOTAL && totalOn('convTotal'), RT_ON = HAS_TOTAL && totalOn('revTotal'), OT_ON = HAS_TOTAL && totalOn('roasTotal');
+  const metricOn = key => !(key in VISIBLE_METRICS) || VISIBLE_METRICS[key] !== false;
+  // split: 구매완료와 총 전환이 나뉜 자리인지. 나뉘지 않은 자리(지마켓, 구글 등)는 전환이 하나뿐이라 둘 중 하나만 켜져 있어도 보인다.
+  function isMetricVisible(key, split){
+    if (TOTAL_KEYS.indexOf(key) >= 0) return HAS_TOTAL && totalOn(key);
+    return metricOn(key) || (!split && !!TOTAL_OF[key] && totalOn(TOTAL_OF[key]));
   }
+  // 차트와 문구에 쓸 지표: 총 전환을 켰고 모든 줄에 값이 있으면 총 전환, 아니면 구매완료(꺼져 있으면 null)
+  function pickKey(list, base, nv){
+    const tot = TOTAL_OF[base];
+    const split = HAS_TOTAL && list.some(hasTotal);
+    if (split && totalOn(tot) && list.every(r => isNum(r[tot]))) return tot;
+    return isMetricVisible(base, split || (nv && HAS_TOTAL)) ? base : null;
+  }
+  // 총 전환을 켠 보고서의 네이버 자리에서는 예전 이름 앞에 '구매완료'를 붙여 구별한다
+  const buyName = (name, nv) => nv && TOTAL_ON ? '구매완료 ' + name : name;
+  const keyName = (key, name, nv) => TOTAL_KEYS.indexOf(key) >= 0 ? '총 ' + name : buyName(name, nv);
+  const convOf = r => CT_ON && isNum(r.convTotal) ? r.convTotal : r.conversions;
+  const roasTotalOf = r => isNum(r.revTotal) ? (r.cost > 0 ? Math.round(r.revTotal / r.cost * 10000) / 100 : 0) : null;
+  const NV_KPI = ['kpi-grid', 'gfa-kpi-grid'];
+  // 네이버 자리(이 id들)에서는 표시 항목에서 끈 구매완료를 총 전환이 없는 GFA 표라도 보이지 않는다 (2.056)
+  const NV_ID = /^(nv-|gfa-|placement-|keyword-|region-|compare-grid|device-grid|hourly-|date-|weekday-)/;
 
   // ---------- 숫자 서식 ----------
   const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1546,51 +1582,71 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   const HERO_KEYS = LEAD ? ['cost', 'conversions', 'cpa'] : ['cost', 'revenue', 'roas'];
   function renderKpis(gridId, items, opts){
     opts = opts || {};
-    const shown = items.filter(r => opts.all || isMetricVisible(r[0]));
+    const split = (HAS_TOTAL && NV_KPI.indexOf(gridId) >= 0) || items.some(r => TOTAL_KEYS.indexOf(r[0]) >= 0);
+    const shown = items.filter(r => opts.all || isMetricVisible(r[0], split));
+    // 총 전환을 켜면 그것이 결론 숫자다
+    const heroKeys = HERO_KEYS.map(k => split && TOTAL_OF[k] && !LEAD && totalOn(TOTAL_OF[k]) ? TOTAL_OF[k] : k);
     const tile = ([, label, val, unit, extra]) => '<div class="kpi-tile"><div class="label">'+label+'</div><div class="value num">'+val+(unit ? '<small>'+unit+'</small>' : '')+'</div>'
       + (extra ? '<div class="value-2 num">'+escapeHtml(extra)+'</div>' : '') + '</div>';
-    const picked = opts.quiet ? [] : HERO_KEYS.map(k => shown.find(r => r[0] === k)).filter(Boolean);
+    const picked = opts.quiet ? [] : heroKeys.map(k => shown.find(r => r[0] === k)).filter(Boolean);
     const hero = picked.length >= 2 ? picked : [];
+    const rest = shown.filter(r => hero.indexOf(r) < 0);
+    let stripAttr = '', strip = rest.map(tile).join('');
+    if (rest.length > 8){
+      const base = rest.filter(r => ['impressions', 'clicks', 'ctr', 'cpc', 'cost'].indexOf(r[0]) >= 0), conv = rest.filter(r => base.indexOf(r) < 0);
+      const cols = Math.max(base.length, conv.length), row = list => '<div class="kpi-row">' + list.map(tile).join('') + '<div class="kpi-tile blank"></div>'.repeat(cols - list.length) + '</div>';
+      stripAttr = ' rows'; strip = row(base) + row(conv);
+    }
     $(gridId).innerHTML = (hero.length ? '<div class="kpi-hero">' + hero.map(tile).join('') + '</div>' : '')
-      + '<div class="kpi-strip">' + shown.filter(r => hero.indexOf(r) < 0).map(tile).join('') + '</div>';
+      + '<div class="kpi-strip' + stripAttr + '">' + strip + '</div>';
   }
   function overviewKpis(o, L){
     L = L || {};
     const money = n => o.currency === 'USD' ? [fmtUsd(n), ''] : [fmtInt(n), '원'];
+    // L.nv: 네이버 자리, L.split: 총 전환이 비어 있어도 칸을 둔다('-'), L.totalNote: 그때 아래에 덧붙일 글
+    const split = TOTAL_ON && (hasTotal(o) || !!L.split), nv = split || !!L.nv;
+    const tot = (key, name, fmt, unit) => isNum(o[key]) ? [key, name, fmt(o[key]), unit] : [key, name, '-', '', (L.totalNote || {})[key]];
     return [
       ['impressions', '노출수', fmtInt(o.impressions), ''],
       ['clicks', '클릭수', fmtInt(o.clicks), ''],
       ['ctr', '클릭률(CTR)', fmtPct(o.ctr), ''],
       ['cpc', '평균 CPC', ...money(o.cpc)],
       ['cost', L.cost || '총비용', ...money(o.cost)],
-      ['conversions', L.conversions || '전환수', fmtConv(o.conversions), '건'],
+      ['conversions', L.conversions || buyName('전환수', nv), fmtConv(o.conversions), '건'],
       ['cvr', '전환율(CVR)', fmtPct(cvrOf(o)), ''],
       ['cpa', '전환당 비용(CPA)', ...(cpaOf(o) > 0 ? money(cpaOf(o)) : ['-', ''])],
-      ['revenue', L.revenue || '전환매출액', fmtInt(o.revenue), '원'],
-      ['roas', '광고수익률(ROAS)', fmtRoas(o.roas), ''],
-    ];
+      ['revenue', L.revenue || buyName('전환매출액', nv), fmtInt(o.revenue), '원'],
+      ['roas', nv && TOTAL_ON ? '구매완료 ROAS' : '광고수익률(ROAS)', fmtRoas(o.roas), ''],
+    ].concat(split ? [tot('convTotal', '총 전환수', fmtConv, '건'), tot('revTotal', '총 전환매출액', fmtInt, '원'), tot('roasTotal', '총 ROAS', fmtRoas, '')] : []);
   }
   // 비교 (캠페인 유형, 기기, 광고상품, 매체): 비교할 것이 줄, 지표가 칸인 표 (2.047). nameFn: 줄 이름, colorFn: 점 색
   function renderCompareCards(gridId, rows, nameFn, colorFn, L){
     L = L || {};
     const grid = $(gridId);
+    const split = HAS_TOTAL && rows.some(hasTotal), nv = NV_ID.test(gridId);
+    const dash = (v, f) => isNum(v) ? f(v) : '-';
     const items = [
       ['impressions', '노출수', r => fmtInt(r.impressions)],
       ['clicks', '클릭수', r => fmtInt(r.clicks)],
       ['ctr', 'CTR', r => fmtPct(r.ctr)],
       ['cost', L.cost || '총비용', r => fmtMoney(r.cost, r.currency)],
-      ['conversions', L.conversions || '전환수', r => fmtConv(r.conversions) + '건'],
+      ['conversions', L.conversions || buyName('전환수', nv), r => fmtConv(r.conversions) + '건'],
       ['cvr', 'CVR', r => fmtPct(cvrOf(r))],
       ['cpa', 'CPA', r => fmtCpa(cpaOf(r), r.currency)],
-      ['revenue', L.revenue || '전환매출액', r => fmtWon(r.revenue)],
-      ['roas', 'ROAS', r => fmtRoas(r.roas)]
-    ].filter(m => isMetricVisible(m[0]));
+      ['revenue', L.revenue || buyName('전환매출액', nv), r => fmtWon(r.revenue)],
+      ['roas', buyName('ROAS', nv), r => fmtRoas(r.roas)]
+    ].concat(split ? [
+      ['convTotal', '총 전환수', r => dash(r.convTotal, n => fmtConv(n) + '건')],
+      ['revTotal', '총 전환매출액', r => dash(r.revTotal, fmtWon)],
+      ['roasTotal', '총 ROAS', r => dash(r.roasTotal, fmtRoas)]
+    ] : []).filter(m => isMetricVisible(m[0], HAS_TOTAL && nv));   // 통합 화면은 총 전환이 없는 매체가 섞여 있어 전환수를 함께 둔다
     // 칸(지표)마다 가장 좋은 값. 통화가 섞인 CPA는 견줄 수 없어 뺀다
     const sameCur = rows.every(r => r.currency === rows[0].currency);
     const bestOf = {
       ctr: Math.max(...rows.map(r => r.ctr)),
       cvr: Math.max(...rows.map(cvrOf)),
       roas: Math.max(...rows.map(r => r.roas)),
+      roasTotal: Math.max(...rows.map(r => r.roasTotal || 0)),
       cpa: sameCur ? Math.min(...rows.map(cpaOf).filter(v => v > 0)) : 0
     };
     const isBest = (key, r) => {
@@ -1601,7 +1657,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     // 첫 칸은 비교할 것 이름, 나머지 칸은 지표. .compare-card 하나가 한 줄이다
     grid.style.gridTemplateColumns = 'auto repeat(' + items.length + ', minmax(96px, 1fr))';
     grid.innerHTML = '<div class="compare-card lab"><div class="ctype"></div>'
-      + items.map(m => '<div class="compare-row"><span class="k">' + m[1] + '</span></div>').join('') + '</div>'
+      + items.map(m => '<div class="compare-row"><span class="k">' + (TOTAL_ON && nv ? m[1].replace(/^구매완료 /, '구매완료<br>').replace(/^총 전환매출액$/, '총<br>전환매출액') : m[1]) + '</span></div>').join('') + '</div>'
       + rows.map((row, i) => '<div class="compare-card" data-i="' + i + '"><div class="ctype"><span class="dot" style="background:' + colorFn(row, i) + '"></span><span class="ctype-name" title="' + escapeHtml(nameFn(row)) + '">' + escapeHtml(nameFn(row)) + '</span></div>'
         + items.map(m => {
           const text = m[2](row);
@@ -1647,10 +1703,12 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   }
   // 여러 매체에 공통인 포인트: ROAS 차이, 광고비 비중
   function roasGapInsight(types, suffix){
-    const s = types.slice().sort((a,b)=>b.roas-a.roas);
-    if (!isMetricVisible('roas') || s.length < 2 || !(s[s.length-1].roas > 0)) return null;
+    const k = pickKey(types, 'roas');
+    if (!k) return null;
+    const s = types.slice().sort((a,b)=>b[k]-a[k]);
+    if (s.length < 2 || !(s[s.length-1][k] > 0)) return null;
     const best = s[0], worst = s[s.length-1];
-    return '<b>'+escapeHtml(best.type)+'</b>'+suffix+'의 ROAS('+fmtRoas(best.roas)+')가 <b>'+escapeHtml(worst.type)+'</b>('+fmtRoas(worst.roas)+')보다 약 <b>'+(best.roas/worst.roas).toFixed(1)+'배</b> 높습니다.';
+    return '<b>'+escapeHtml(best.type)+'</b>'+suffix+'의 '+keyName(k, 'ROAS', types.some(hasTotal))+'('+fmtRoas(best[k])+')가 <b>'+escapeHtml(worst.type)+'</b>('+fmtRoas(worst[k])+')보다 약 <b>'+(best[k]/worst[k]).toFixed(1)+'배</b> 높습니다.';
   }
   function topCostShare(types, totalCost){
     const s = types.slice().sort((a,b)=>b.cost-a.cost);
@@ -1680,8 +1738,9 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     'CVR '+fmtPct(cvrOf(r))+', CPA '+fmtCpa(cpaOf(r), r.currency)
   ] : [
     '노출 '+fmtInt(r.impressions)+', 클릭 '+fmtInt(r.clicks)+', CTR '+fmtPct(r.ctr),
-    '비용 '+fmtWon(r.cost)+', '+(convWord || '전환')+' '+r.conversions+'건, '+(revWord || '매출')+' '+fmtWon(r.revenue),
-    'ROAS '+fmtRoas(r.roas)
+    '비용 '+fmtWon(r.cost)+', '+(convWord || (CT_ON && isNum(r.convTotal) ? '총 전환' : '전환'))+' '+fmtConv(convOf(r))+'건, '
+      +(RT_ON && isNum(r.revTotal) ? '총 매출 '+fmtWon(r.revTotal) : (revWord || '매출')+' '+fmtWon(r.revenue)),
+    OT_ON && isNum(r.roasTotal) ? '총 ROAS '+fmtRoas(r.roasTotal) : 'ROAS '+fmtRoas(r.roas)
   ];
 
   // 막대 한 줄. 가장 큰 칸에만 숫자를 적고 나머지는 말풍선과 표로 본다.
@@ -1702,9 +1761,9 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   }
   // 전환수 꺾은선: 비용 막대 위에 겹친다. 칸 가운데(i+.5)/n에 점을 찍고, 가장 큰 점에만 숫자를 적는다.
   // 차트 제목 줄: [막대 색 네모] 총비용   [선] 전환수 (두 글자 모양은 같고 선만 보라색)
-  const CONV_KEY = '<span class="ct-i"><i class="ln"></i>전환수</span>';
+  const convKeyHtml = name => '<span class="ct-i"><i class="ln"></i>' + name + '</span>';
   const costTitle = (label, color, withConv, style, lineColor) => '<div class="stack-title ct"' + (style || '') + (lineColor ? ' style="--ln:' + lineColor + '"' : '') + '><span class="ct-i">'
-    + (color ? '<i class="swatch" style="background:' + color + '"></i>' : '') + label + '</span>' + (withConv ? CONV_KEY : '') + '</div>';
+    + (color ? '<i class="swatch" style="background:' + color + '"></i>' : '') + label + '</span>' + (withConv ? convKeyHtml(withConv) : '') + '</div>';
   function addConvLine(el, vals, fmt, lineColor){
     const peak = Math.max(...vals, 0);
     if (!(peak > 0)) return;
@@ -1717,16 +1776,17 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   }
   // 시간대, 일자, 요일 차트: 비용 막대 위에 전환수 꺾은선을 겹친다
   function renderTimeChart(barsEl, labelsEl, items, {barColor, labelFn, tipTitleFn, lineColor}){
+    const k = pickKey(items, 'conversions', NV_ID.test(barsEl.id)), kr = pickKey(items, 'revenue') || 'revenue';
     const tip = h => [
       '노출 '+fmtInt(h.impressions)+', 클릭 '+fmtInt(h.clicks),
       '비용 '+fmtWon(h.cost),
-      LEAD ? '전환 '+fmtConv(h.conversions)+'건, CPA '+fmtCpa(cpaOf(h)) : '전환 '+fmtConv(h.conversions)+'건, 매출 '+fmtWon(h.revenue)
+      LEAD ? '전환 '+fmtConv(h.conversions)+'건, CPA '+fmtCpa(cpaOf(h)) : (k === 'convTotal' ? '총 전환 ' : '전환 ')+fmtConv(h[k || 'conversions'])+'건, '+(kr === 'revTotal' ? '총 매출 ' : '매출 ')+fmtWon(h[kr])
     ];
-    const showConv = isMetricVisible('conversions') && items.some(h => h.conversions > 0);
+    const showConv = !!k && items.some(h => h[k] > 0) ? keyName(k, '전환수', NV_ID.test(barsEl.id)) : '';
     barsEl.className = 'stack-bars cost';
     barsEl.insertAdjacentHTML('beforebegin', costTitle('총비용', barColor, showConv, '', lineColor));
     renderBarRow(barsEl, items, h => h.cost, fmtWon, barColor, tipTitleFn, tip);
-    if (showConv) addConvLine(barsEl, items.map(h => h.conversions), n => fmtConv(n) + '건', lineColor);
+    if (showConv) addConvLine(barsEl, items.map(h => h[k]), n => fmtConv(n) + '건', lineColor);
     labelsEl.innerHTML = items.map(h => '<span>'+escapeHtml(labelFn(h))+'</span>').join('');
   }
   const shortDate = d => d.date.replace(/^\d{4}\./,'').replace(/\.$/,'');
@@ -1747,7 +1807,8 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   const NUM_CELL = {
     impressions: fmtInt, clicks: fmtInt, cpc: moneyCell, cost: moneyCell, conversions: fmtConv, revenue: fmtInt,
     ctr: fmtPct, roas: fmtRoas, cvr: fmtPct, cpa: (v, r) => v > 0 ? moneyCell(v, r) : '-',
-    costUsd: usdCell, cpcUsd: usdCell, cpaUsd: usdCell
+    costUsd: usdCell, cpcUsd: usdCell, cpaUsd: usdCell,
+    convTotal: v => isNum(v) ? fmtConv(v) : '-', revTotal: v => isNum(v) ? fmtInt(v) : '-', roasTotal: v => isNum(v) ? fmtRoas(v) : '-'
   };
   const COLLATOR = new Intl.Collator('ko');
   const TABLES = [];
@@ -1776,6 +1837,14 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       convTh.insertAdjacentHTML('afterend', '<th data-key="cvr">CVR</th><th data-key="cpa">CPA</th>');
       rows.forEach(r => { r.cvr = cvrOf(r); r.cpa = cpaOf(r); });
     }
+    // 총 전환 컬럼도 표마다 적지 않고 ROAS 뒤에 붙인다 (2.054). 표 데이터에 총 전환이 있을 때만
+    const split = HAS_TOTAL && rows.some(hasTotal);
+    const roasTh = head.rows[0].querySelector('[data-key="roas"]');
+    if (TOTAL_ON && NV_ID.test(tableId)) Object.keys(TOTAL_OF).forEach(k => {
+      const th = head.rows[0].querySelector('[data-key="' + k + '"]');
+      if (th) th.innerHTML = '구매완료<br>' + th.textContent;   // 두 줄로 나눠 폭을 줄인다
+    });
+    if (split && roasTh) roasTh.insertAdjacentHTML('afterend', '<th data-key="convTotal">총<br>전환수</th><th data-key="revTotal">총<br>전환매출액</th><th data-key="roasTotal">총<br>ROAS</th>');
     const cols = Array.from(head.rows[0].cells).map((th, i) => {
       const key = th.dataset.key || null;
       return {
@@ -1783,8 +1852,9 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
         metric: th.dataset.metric || key,
         txt: th.classList.contains('txt'),
         status: !key && th.dataset.metric === 'conversions',   // 전환 상태 배지 (미전환 / 전환 있음)
-        labelHtml: th.innerHTML,
-        label: th.textContent.replace(/\s+/g, ' ').trim(),
+        labelHtml: th.innerHTML.indexOf('<br>') >= 0 ? '<span class="th2">' + th.innerHTML + '</span>' : th.innerHTML,
+        label: th.innerHTML.replace(/<br>/g, ' ').replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim(),
+        lines: th.innerHTML.indexOf('<br>') >= 0 ? th.innerHTML.split('<br>') : null,   // 두 줄 머리글
         muted: !!(opts.muted && opts.muted.indexOf(key) >= 0),
         cell: opts.cell ? opts.cell[key] : null,
         minW: (opts.minW && opts.minW[key]) || 0,
@@ -1801,6 +1871,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       cols: cols, order: order.slice(), rows: rows.slice(), virtual: rows.length > VIRTUAL_MIN_ROWS,
       sortKey: null, sortDir: -1, shown: [], html: [], natural: null, widths: null, hide: opts.hide || {},
       rowH: 0, viewH: 0, start: -1, end: -1, raf: 0,
+      split: HAS_TOTAL && NV_ID.test(tableId),   // 통합 화면 표는 총 전환이 없는 매체가 섞여 있어 전환수를 함께 둔다
       dims: opts.dims || null, baseRows: rows.slice(), onRows: opts.onRows || null,
       removed: Array.isArray(COL_REMOVED[tableId]) ? COL_REMOVED[tableId].filter(i => i >= 0 && i < cols.length) : []
     };
@@ -1823,12 +1894,14 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       const k = dims.map(d => r[d]).join('\t');
       let g = map.get(k);
       if (!g){
-        g = { impressions: 0, clicks: 0, cost: 0, conversions: 0, revenue: 0, currency: r.currency };
+        g = { impressions: 0, clicks: 0, cost: 0, conversions: 0, revenue: 0, convTotal: 0, revTotal: 0, currency: r.currency };
         dims.forEach(d => { g[d] = r[d]; });
         map.set(k, g);
       }
       g.impressions += r.impressions || 0; g.clicks += r.clicks || 0; g.cost += r.cost || 0;
       g.conversions += r.conversions || 0; g.revenue += r.revenue || 0;
+      g.convTotal = isNum(g.convTotal) && isNum(r.convTotal) ? g.convTotal + r.convTotal : null;
+      g.revTotal = isNum(g.revTotal) && isNum(r.revTotal) ? g.revTotal + r.revTotal : null;
     });
     const out = Array.from(map.values());
     out.forEach(g => {
@@ -1836,6 +1909,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       g.ctr = g.impressions > 0 ? Math.round(g.clicks / g.impressions * 10000) / 100 : 0;
       g.cpc = g.clicks > 0 ? g.cost / g.clicks : 0;
       g.roas = g.cost > 0 ? Math.round(g.revenue / g.cost * 10000) / 100 : 0;
+      g.roasTotal = roasTotalOf(g);
       g.cvr = cvrOf(g); g.cpa = cpaOf(g);
     });
     return out.sort((a, b) => b.cost - a.cost);
@@ -1868,7 +1942,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     });
   }
   function buildHead(t){
-    t.shown = t.order.map(i => t.cols[i]).filter(c => (!c.metric || isMetricVisible(c.metric)) && !t.hide[c.key] && t.removed.indexOf(c.index) < 0);
+    t.shown = t.order.map(i => t.cols[i]).filter(c => (!c.metric || isMetricVisible(c.metric, t.split) || (c.status && CT_ON)) && !t.hide[c.key] && t.removed.indexOf(c.index) < 0);
     t.head.rows[0].innerHTML = t.shown.map(c =>
       '<th' + (c.txt ? ' class="txt"' : '') + ' data-col="' + c.index + '" draggable="true" title="클릭: 정렬, 드래그: 컬럼 위치 이동">'
       + c.labelHtml + (c.key ? ' <span class="sort-arrow">▾</span>' : '') + '<span class="col-resize-handle"></span></th>'
@@ -1881,7 +1955,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   }
   function cellText(c, r){
     // 클릭이 없는 줄(네이버 검색어 표는 2.036부터 노출만 있는 줄도 싣는다)은 상태를 따지지 않는다
-    if (c.status) return r.clicks === 0 ? '-' : (r.conversions === 0 ? '미전환' : '전환 있음');
+    if (c.status) return r.clicks === 0 ? '-' : (convOf(r) === 0 ? '미전환' : '전환 있음');
     if (c.cell) return c.cell(r);
     const v = r[c.key];
     if (!c.txt && NUM_CELL[c.key]) return NUM_CELL[c.key](v, r);
@@ -1889,7 +1963,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
   }
   function cellHtml(c, r){
     if (c.status && r.clicks === 0) return '<td class="txt muted">-</td>';
-    if (c.status) return r.conversions === 0
+    if (c.status) return convOf(r) === 0
       ? '<td class="txt" title="미전환"><span class="badge warn">미전환</span></td>'
       : '<td class="txt" title="전환 있음"><span class="badge good">전환 있음</span></td>';
     const text = cellText(c, r);
@@ -1975,7 +2049,8 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     const badgeFont = '600 ' + (11 * FS) + 'px ' + FAMILY;
     const PAD = 24;   // 칸 좌우 여백 12px씩
     t.natural = t.shown.map(c => {
-      let w = textWidth(c.label, thFont) + (c.key ? textWidth(' ', thFont) + 3 + textWidth('▾', arrowFont) : 0);
+      let w = textWidth(c.lines ? c.lines[c.lines.length - 1] : c.label, thFont) + (c.key ? textWidth(' ', thFont) + 3 + textWidth('▾', arrowFont) : 0);
+      if (c.lines) w = Math.max(w, textWidth(c.lines[0], thFont));
       if (c.status){
         w = Math.max(w, textWidth('전환 있음', badgeFont) + 16);
       } else if (c.txt){
@@ -2204,6 +2279,8 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     r.ctr = r.impressions > 0 ? Math.round(r.clicks / r.impressions * 10000) / 100 : 0;
     r.cpc = r.clicks > 0 ? r.cost / r.clicks : 0;
     r.roas = r.cost > 0 ? Math.round(r.revenue / r.cost * 10000) / 100 : 0;
+    ['convTotal', 'revTotal'].forEach(k => { r[k] = rows.every(x => isNum(x[k])) ? Math.round(sumBy(rows, k) * 100) / 100 : null; });
+    r.roasTotal = roasTotalOf(r);
     r.cvr = cvrOf(r);
     r.cpa = cpaOf(r);
     return r;
@@ -2331,11 +2408,11 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       return { list: list, currencies: currencies, rows: dates.map(date => {
         const parts = list.map(ch => {
           const src = pick ? ch.campaignDaily.find(x => x.c === campIdx && x.date === date) : ch.byDate.find(x => x.date === date);
-          return Object.assign({ key: ch.key, name: ch.name, currency: ch.currency }, src || {});
+          return Object.assign({ key: ch.key, name: ch.name, currency: ch.currency }, src || (ch.byDate.some(hasTotal) ? { convTotal: 0, revTotal: 0 } : {}));
         });
         const r = totalsOf(parts);   // 노출, 클릭, 전환과 CTR, CVR은 통화와 상관없이 합친다
         const main = totalsOf(parts.filter(p => p.currency === currencies[0]));
-        r.currency = currencies[0]; r.cost = main.cost; r.cpc = main.cpc; r.cpa = main.cpa; r.roas = main.roas;
+        r.currency = currencies[0]; r.cost = main.cost; r.cpc = main.cpc; r.cpa = main.cpa; r.roas = main.roas; r.roasTotal = main.roasTotal;
         if (currencies.length > 1){
           const usd = totalsOf(parts.filter(p => p.currency === 'USD'));
           r.costUsd = usd.cost; r.cpcUsd = usd.cpc; r.cpaUsd = usd.cpa;
@@ -2349,19 +2426,22 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
         return r;
       }) };
     }
+    let k = 'conversions';   // 전환 선과 말풍선에 쓸 지표 (총 전환을 켜면 convTotal)
     const dayTip = r => {
-      const lines = ['전환 ' + fmtConv(r.conversions) + '건, CVR ' + fmtPct(r.cvr)];
+      const lines = [(k === 'convTotal' ? '총 전환 ' : '전환 ') + fmtConv(r[k]) + '건, CVR ' + fmtPct(k === 'conversions' ? r.cvr : (r.clicks > 0 ? r[k] / r.clicks * 100 : 0))];
       if (r.allParts.length === 1) lines.push('비용 ' + fmtMoney(r.cost, r.currency) + ', CPA ' + fmtCpa(r.cpa, r.currency));
-      else r.allParts.forEach(p => lines.push(p.name + ': ' + fmtMoney(p.cost || 0, p.currency) + ', ' + fmtConv(p.conversions || 0) + '건'));
+      else r.allParts.forEach(p => lines.push(p.name + ': ' + fmtMoney(p.cost || 0, p.currency) + ', ' + fmtConv(p[k] || 0) + '건'));
       return lines;
     };
     let table = null;
     function draw(){
       const cur = currentRows();
       const two = cur.currencies.length > 1;
-      const showConv = cur.rows.some(r => r.conversions > 0);
+      const picked = pickKey(cur.rows, 'conversions', NV_ID.test(id));
+      k = picked || 'conversions';
+      const showConv = picked && cur.rows.some(r => r[k] > 0) ? keyName(k, '전환수', NV_ID.test(id)) : '';
       const oneColor = cur.list.length === 1 ? CH_COLOR[cur.list[0].key] : '';
-      $(id + '-cost-wrap').innerHTML = cur.currencies.map((c, i) => costTitle('총비용' + (two ? ' (' + curLabel(c) + ')' : ''), oneColor, showConv && !i, i ? ' style="margin-top:14px;"' : '')
+      $(id + '-cost-wrap').innerHTML = cur.currencies.map((c, i) => costTitle('총비용' + (two ? ' (' + curLabel(c) + ')' : ''), oneColor, !i && showConv, i ? ' style="margin-top:14px;"' : '')
         + '<div class="stack-bars cost" id="' + id + '-cost-' + c + '"></div>').join('');
       cur.currencies.forEach(c => {
         const items = cur.rows.map(r => {
@@ -2370,7 +2450,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
         });
         renderStackBars($(id + '-cost-' + c), items, 'cost', n => fmtMoney(n, c), dayTip);
       });
-      if (showConv) addConvLine($(id + '-cost-' + cur.currencies[0]), cur.rows.map(r => r.conversions), n => fmtConv(n) + '건');
+      if (showConv) addConvLine($(id + '-cost-' + cur.currencies[0]), cur.rows.map(r => r[k]), n => fmtConv(n) + '건');
       legend.innerHTML = legendHtml(cur.list);
       legend.hidden = cur.list.length < 2;
       const hide = two ? {} : { costUsd: 1, cpcUsd: 1, cpaUsd: 1 };
@@ -2483,7 +2563,13 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
 
   if (DATA.overview){
     const ov = DATA.overview;
-    renderKpis('kpi-grid', overviewKpis(ov));
+    // 검색광고와 GFA 중 한쪽 파일에만 총 전환이 있으면 합계를 낼 수 없어 '-'로 두고, 있는 쪽 숫자를 아래에 적는다
+    const totalNote = {};
+    [['convTotal', n => fmtConv(n) + '건'], ['revTotal', n => fmtInt(n) + '원'], ['roasTotal', fmtRoas]].forEach(([key, fmt]) => {
+      const have = CHANNELS.filter(c => (c.key === 'naver' || c.key === 'gfa') && isNum(c.overview[key]));
+      if (have.length === 1) totalNote[key] = (have[0].key === 'gfa' ? 'GFA만 ' : '검색광고만 ') + fmt(have[0].overview[key]);
+    });
+    renderKpis('kpi-grid', overviewKpis(ov, { nv: true, split: HAS_TOTAL, totalNote: totalNote }));
 
     // ---------- 눈에 띄는 포인트 ----------
     const insights = [];
@@ -2491,13 +2577,15 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     if (gap) insights.push(gap);
     const share = topCostShare(byCampaignType, ov.cost);
     if (share) insights.push('광고비 비중이 가장 큰 캠페인 유형은 <b>'+escapeHtml(share.top.type)+'</b>로, 전체 광고비의 <b>'+share.pct+'%</b>('+fmtWon(share.top.cost)+')를 차지합니다.');
-    if (SEC.keyword && isMetricVisible('conversions') && isMetricVisible('cost') && ov.cost>0){
-      const zeroSpend = DATA.keywordStats.zeroConversionSpend;
-      insights.push('전환이 발생하지 않은 '+KW_DIM+'에 <b>'+fmtWon(zeroSpend)+'</b>이 소진되어, 전체 광고비의 <b>'+(zeroSpend/ov.cost*100).toFixed(1)+'%</b>를 차지합니다.');
+    const kwKey = pickKey((DATA.topKeywordsByCost || []).slice(0, 1), 'conversions');
+    if (SEC.keyword && kwKey && isMetricVisible('cost') && ov.cost>0){
+      const zeroSpend = kwKey === 'convTotal' && isNum(DATA.keywordStats.zeroConversionSpendTotal) ? DATA.keywordStats.zeroConversionSpendTotal : DATA.keywordStats.zeroConversionSpend;
+      insights.push(keyName(kwKey, '전환', true)+'이 발생하지 않은 '+KW_DIM+'에 <b>'+fmtWon(zeroSpend)+'</b>이 소진되어, 전체 광고비의 <b>'+(zeroSpend/ov.cost*100).toFixed(1)+'%</b>를 차지합니다.');
     }
-    const bestHour = (DATA.hourly || []).slice().sort((a,b)=>b.revenue-a.revenue)[0];
-    if (isMetricVisible('revenue') && bestHour && bestHour.revenue>0){
-      insights.push('전환매출이 가장 높은 시간대는 <b>'+escapeHtml(bestHour.hour)+'</b>('+fmtWon(bestHour.revenue)+')입니다.');
+    const hourKey = pickKey(DATA.hourly || [], 'revenue');
+    const bestHour = (DATA.hourly || []).slice().sort((a,b)=>b[hourKey]-a[hourKey])[0];
+    if (hourKey && bestHour && bestHour[hourKey]>0){
+      insights.push(keyName(hourKey, '전환매출', true)+'이 가장 높은 시간대는 <b>'+escapeHtml(bestHour.hour)+'</b>('+fmtWon(bestHour[hourKey])+')입니다.');
     }
     const bestConvHour = (DATA.hourly || []).slice().sort((a,b)=>b.conversions-a.conversions)[0];
     if (LEAD && isMetricVisible('conversions') && bestConvHour && bestConvHour.conversions>0){
@@ -2508,12 +2596,12 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     (DATA.topKeywordsByCost || []).forEach(r => {
       if (r.keyword === '-') return;
       const a = kwSum.get(r.keyword) || { keyword: r.keyword, cost: 0, conversions: 0 };
-      a.cost += r.cost; a.conversions += r.conversions;
+      a.cost += r.cost; a.conversions += r[kwKey || 'conversions'];
       kwSum.set(r.keyword, a);
     });
     const topKw = Array.from(kwSum.values()).sort((a, b) => b.cost - a.cost)[0];
     if (isMetricVisible('cost') && topKw){
-      const convPart = isMetricVisible('conversions') ? ', 전환 '+topKw.conversions+'건' : '';
+      const convPart = kwKey ? ', '+keyName(kwKey, '전환', true)+' '+topKw.conversions+'건' : '';
       insights.push('광고비가 가장 많이 투입된 '+KW_DIM+'는 <b>‘'+escapeHtml(topKw.keyword)+'’</b>('+fmtWon(topKw.cost)+convPart+')입니다.');
     }
     const nvForNote = CHANNELS.filter(c => c.key === 'naver' || c.key === 'gfa');
@@ -2689,9 +2777,9 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       w.hidden = false;
       w.textContent = '⚠️ ' + DATA.dataQuality.gfaPeriodWarning;
     }
-    // GFA 요약 칸은 '표시 항목' 설정과 관계없이 모두 보여준다 (기존 보고서와 같음)
-    const gfaKpis = overviewKpis(g.overview);
-    renderKpis('gfa-kpi-grid', LEAD ? gfaKpis : gfaKpis.filter(r => r[0] !== 'cvr' && r[0] !== 'cpa'), { all: !LEAD, quiet: true });
+    // GFA 요약 칸도 '표시 항목'을 따른다 (2.056. 전에는 설정과 관계없이 모두 보였다. 사용자: "체크해제되어있는데 왜 들어가있고")
+    const gfaKpis = overviewKpis(g.overview, { nv: true });
+    renderKpis('gfa-kpi-grid', gfaKpis, { quiet: true });
     // 캠페인 컬럼 없이 광고 계정 단위로만 받은 GFA 보고서는 캠페인별 부분을 통째로 숨긴다 (2.050)
     const gfaHasCampaign = !!(g.byCampaign && g.byCampaign.length);
     $('gfa-campaign-block').hidden = !gfaHasCampaign;
@@ -2701,6 +2789,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       $('gfa-product-block').hidden = false;
       $('gfa-product-shown').textContent = NUM_FMT.format(g.byProduct.length);
       $('gfa-product-count').textContent = NUM_FMT.format(g.productCount);
+      $('gfa-product-basis').textContent = g.productBasis === 'total' ? '총 전환' : '구매완료 전환';
       createTable('gfa-product-table', g.byProduct, { muted: ['campaign'] });
     }
     const gfaChannel = CHANNELS.find(c => c.key === 'gfa');
@@ -3435,6 +3524,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     const dq = DATA.dataQuality || {};
     const noteLines = [];
     if (dq.note) noteLines.push(dq.note);
+    if (TOTAL_ON) noteLines.push('총 전환은 구매완료와 장바구니 담기 등 네이버가 집계한 모든 전환 유형을 합친 값입니다.');
     if (dq.placementVsKeywordCostDiff !== null && dq.placementVsKeywordCostDiff !== undefined){
       noteLines.push((DATA.naverCampaignOnly ? '캠페인별' : '지면별') + ' 합계와 검색어 합계는 ' + fmtWon(dq.placementVsKeywordCostDiff) + ' 차이가 있습니다. 검색어 보고서에는 검색어 없이 노출된 광고(쇼핑 지면, 콘텐츠 매체 등)가 빠지기 때문이며, 지면별, 요약 합계는 이를 포함한 값입니다.');
     }
@@ -3605,12 +3695,16 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     if (on){
       document.body.classList.remove('head-hidden');
       TABLES.forEach(t => {
+        // 총 전환까지 켜서 종이보다 넓은 표는 화면의 컬럼 폭 그대로 줄여서 찍는다 (오른쪽 총 전환 컬럼이 잘리지 않게, 2.054)
+        const wide = TOTAL_ON && t.widths ? t.widths.reduce((a, b) => a + b, 0) : 0;
+        if (wide > 1132){ t.table.style.zoom = (1132 / wide).toFixed(3); renderRows(t, true); return; }
         t.table.style.width = '';
         Array.from(t.colgroup.children).forEach(col => { col.style.width = ''; });
         renderRows(t, true);
       });
     } else {
       document.body.classList.toggle('head-hidden', headHidden);
+      TABLES.forEach(t => { t.table.style.zoom = ''; });
       fitAll();
     }
   }
@@ -3801,9 +3895,10 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     const list = $('colPanelList');
     const OPEN_KEY = 'adReportColsOpen';
     [['impressions','노출수'],['clicks','클릭수'],['ctr','클릭률(CTR)'],['cpc','평균 CPC'],['cost','총비용'],
-     ['conversions','전환수, 전환 상태'],['cvr','전환율(CVR)'],['cpa','전환당 비용(CPA)'],['revenue','전환매출액'],['roas','광고수익률(ROAS)']].forEach(([key,label])=>{
+     ['conversions',(HAS_TOTAL ? '구매완료 ' : '')+'전환수, 전환 상태'],['cvr','전환율(CVR)'],['cpa','전환당 비용(CPA)'],['revenue',(HAS_TOTAL ? '구매완료 ' : '')+'전환매출액'],['roas',HAS_TOTAL ? '구매완료 ROAS' : '광고수익률(ROAS)']]
+     .concat(HAS_TOTAL ? [['convTotal','총 전환수'],['revTotal','총 전환매출액'],['roasTotal','총 ROAS']] : []).forEach(([key,label])=>{
       const el = document.createElement('label');
-      el.innerHTML = '<input type="checkbox"'+(isMetricVisible(key)?' checked':'')+'>'+label;
+      el.innerHTML = '<input type="checkbox"'+((TOTAL_KEYS.indexOf(key) >= 0 ? totalOn(key) : metricOn(key))?' checked':'')+'>'+label;
       el.querySelector('input').addEventListener('change', function(){
         setDraft('visibleMetrics', { [key]: this.checked });
         try { sessionStorage.setItem(OPEN_KEY, '1'); } catch (e) {}

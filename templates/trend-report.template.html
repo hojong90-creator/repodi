@@ -198,6 +198,7 @@
   .theme-toggle[aria-pressed="true"] .sw{background:var(--accent);}
   .theme-toggle[aria-pressed="true"] .sw::after{transform:translateX(12px);}
   @media print{ .theme-toggle{display:none;} }
+  .th2{display:inline-block;text-align:center;}   /* 두 줄 머리글: '총'이 아랫줄 이름의 가운데에 오게 (2.056) */
 </style>
 <script>
 // 다크모드: 오른쪽 위 버튼으로 고른 값(이 브라우저에 기억)을 쓰고, 고른 적이 없으면 윈도우 설정을 따른다. 화면을 그리기 전에 정해서 깜빡이지 않게 한다
@@ -312,6 +313,19 @@
   // 달러로 집행한 매체는 환율로 바꾸지 않아서 원화 합계에 더하지 않고 따로 보여준다.
   const HAS_USD = DATA.total.usdCost > 0;
   const fmtUsd = n => '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  // ---------- 구매완료 / 총 전환 (2.055) ----------
+  // 넣은 보고서 중 총 전환을 켜고 만든 것이 있을 때만 SHOWN이 있다. 그때 예전 전환 이름에는 '구매완료'를 붙인다. 값이 없는 달은 '-'.
+  const SHOWN = LEAD ? null : DATA.shown;
+  const on = key => !SHOWN || !!SHOWN[key];
+  const buy = name => SHOWN ? '구매완료 ' + name : name;
+  const dash = (v, f) => typeof v === 'number' ? f(v) : '-';
+  // 총 전환매출액(또는 총 ROAS)을 켰고 모든 달에 값이 있으면 꺾은선도 총 전환매출액
+  const LINE_KEY = LEAD ? 'conversions' : (SHOWN && (SHOWN.revTotal || SHOWN.roasTotal) && DATA.months.every(m => typeof m.revTotal === 'number') ? 'revTotal' : 'revenue');
+  if (SHOWN) {
+    const name = LINE_KEY === 'revTotal' ? '총 전환매출액' : '구매완료 전환매출액';
+    document.querySelector('#trend .section-sub').textContent = '막대 = 총비용 · 꺾은선 = ' + name + ' (각각 별도 축 기준)';
+    document.getElementById('trend-line-label').textContent = name;
+  }
   if (LEAD) {
     document.querySelector('#trend .section-sub').textContent = '막대 = 총비용 · 꺾은선 = 전환수 (각각 별도 축 기준)';
     document.getElementById('trend-line-label').textContent = '전환수';
@@ -323,11 +337,19 @@
     ['노출수', fmtInt(DATA.total.impressions)],
     ['클릭수', fmtInt(DATA.total.clicks)],
     ['총비용', fmtWon(DATA.total.cost)],
-    ['전환수', fmtConv(DATA.total.conversions)],
-    LEAD ? ['전환율(CVR)', fmtPct(cvrOf(DATA.total))] : ['전환매출액', fmtWon(DATA.total.revenue)],
-    LEAD ? ['전환당 비용(CPA)', fmtCpa(DATA.total)] : ['평균 ROAS', fmtRoas(DATA.total.roas)]
-  ].concat(HAS_USD ? [['달러 매체 광고비', fmtUsd(DATA.total.usdCost)], ['달러 매체 전환수', fmtConv(DATA.total.usdConversions)]] : []);
+    on('conversions') && [buy('전환수'), fmtConv(DATA.total.conversions)],
+    LEAD ? ['전환율(CVR)', fmtPct(cvrOf(DATA.total))] : on('revenue') && [buy('전환매출액'), fmtWon(DATA.total.revenue)],
+    LEAD ? ['전환당 비용(CPA)', fmtCpa(DATA.total)] : on('roas') && [SHOWN ? '구매완료 ROAS' : '평균 ROAS', fmtRoas(DATA.total.roas)],
+    SHOWN && SHOWN.convTotal && ['총 전환수', dash(DATA.total.convTotal, fmtConv)],
+    SHOWN && SHOWN.revTotal && ['총 전환매출액', dash(DATA.total.revTotal, fmtWon)],
+    SHOWN && SHOWN.roasTotal && ['총 ROAS', dash(DATA.total.roasTotal, fmtRoas)]
+  ].filter(Boolean).concat(HAS_USD ? [['달러 매체 광고비', fmtUsd(DATA.total.usdCost)], ['달러 매체 전환수', fmtConv(DATA.total.usdConversions)]] : []);
   if (HAS_USD) kpiGrid.style.gridTemplateColumns = 'repeat(4, 1fr)';   // 8칸이라 두 줄에 맞춘다
+  if (SHOWN) {   // 빈 칸이 남지 않게. 9칸이면 기본 / 구매완료 / 총 전환이 한 줄씩
+    const n = kpiDefs.length, cols = n <= 6 ? n : n % 3 === 0 ? 3 : 4;
+    kpiGrid.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
+    while (kpiDefs.length % cols) kpiDefs.push(['', '']);
+  }
   kpiGrid.innerHTML = kpiDefs.map(([label, value]) =>
     `<div class="kpi-tile"><div class="label">${label}</div><div class="value num">${value}</div></div>`
   ).join('');
@@ -349,7 +371,7 @@
   // ---------- Trend chart (dual-axis bar + line) ----------
   const months = DATA.months;
   const maxCost = Math.max(...months.map(m => m.cost), 1);
-  const lineValue = m => LEAD ? m.conversions : m.revenue;
+  const lineValue = m => m[LINE_KEY];
   const maxRevenue = Math.max(...months.map(lineValue), 1);
 
   const barsEl = document.getElementById('trend-bars');
@@ -363,8 +385,11 @@
     col.innerHTML = `<div class="bar" style="height:${barH}%"></div>`;
     col.addEventListener('mouseenter', e => showTip(e, m.periodLabel, [
       '총비용 ' + fmtWon(m.cost),
-      LEAD ? 'CVR ' + fmtPct(cvrOf(m)) + ' · CPA ' + fmtCpa(m) : '전환매출액 ' + fmtWon(m.revenue) + ' · ROAS ' + fmtRoas(m.roas),
-      '노출 ' + fmtInt(m.impressions) + ' · 클릭 ' + fmtInt(m.clicks) + ' · 전환 ' + fmtConv(m.conversions) + '건'
+      LEAD ? 'CVR ' + fmtPct(cvrOf(m)) + ' · CPA ' + fmtCpa(m) : [
+        (on('revenue') || on('roas')) && buy('전환매출액') + ' ' + fmtWon(m.revenue) + ' · ROAS ' + fmtRoas(m.roas),
+        SHOWN && '총 전환매출액 ' + dash(m.revTotal, fmtWon) + ' · ROAS ' + dash(m.roasTotal, fmtRoas)
+      ].filter(Boolean).join('<br>'),
+      '노출 ' + fmtInt(m.impressions) + ' · 클릭 ' + fmtInt(m.clicks) + (on('conversions') ? ' · ' + buy('전환') + ' ' + fmtConv(m.conversions) + '건' : '') + (SHOWN ? ' · 총 전환 ' + dash(m.convTotal, n => fmtConv(n) + '건') : '')
     ]));
     col.addEventListener('mousemove', moveTip);
     col.addEventListener('mouseleave', hideTip);
@@ -429,16 +454,19 @@
     ['CTR', m => fmtPct(m.ctr), () => fmtPct(DATA.total.ctr)],
     ['CPC', m => fmtWon(m.cpc), () => fmtWon(DATA.total.cpc)],
     ['총비용', m => fmtWon(m.cost), () => fmtWon(DATA.total.cost)],
-    ['전환수', m => fmtConv(m.conversions), () => fmtConv(DATA.total.conversions)],
-    LEAD ? ['CVR', m => fmtPct(cvrOf(m)), () => fmtPct(cvrOf(DATA.total))] : ['전환매출액', m => fmtWon(m.revenue), () => fmtWon(DATA.total.revenue)],
-    LEAD ? ['CPA', fmtCpa, () => fmtCpa(DATA.total)] : ['ROAS', m => fmtRoas(m.roas), () => fmtRoas(DATA.total.roas)]
-  ].concat(HAS_USD ? [
+    on('conversions') && [buy('전환수'), m => fmtConv(m.conversions), () => fmtConv(DATA.total.conversions)],
+    LEAD ? ['CVR', m => fmtPct(cvrOf(m)), () => fmtPct(cvrOf(DATA.total))] : on('revenue') && [buy('전환매출액'), m => fmtWon(m.revenue), () => fmtWon(DATA.total.revenue)],
+    LEAD ? ['CPA', fmtCpa, () => fmtCpa(DATA.total)] : on('roas') && [buy('ROAS'), m => fmtRoas(m.roas), () => fmtRoas(DATA.total.roas)],
+    SHOWN && SHOWN.convTotal && ['총 전환수', m => dash(m.convTotal, fmtConv), () => dash(DATA.total.convTotal, fmtConv)],
+    SHOWN && SHOWN.revTotal && ['총 전환매출액', m => dash(m.revTotal, fmtWon), () => dash(DATA.total.revTotal, fmtWon)],
+    SHOWN && SHOWN.roasTotal && ['총 ROAS', m => dash(m.roasTotal, fmtRoas), () => dash(DATA.total.roasTotal, fmtRoas)]
+  ].filter(Boolean).concat(HAS_USD ? [
     ['달러 매체 광고비', m => fmtUsd(m.usdCost || 0), () => fmtUsd(DATA.total.usdCost)],
     ['달러 매체 전환수', m => fmtConv(m.usdConversions || 0), () => fmtConv(DATA.total.usdConversions)]
   ] : []);
   const bodyEl = document.getElementById('trend-table-body');
-  const emCls = label => label === '총비용' || label === '전환매출액' ? 'num em' : 'num';   // 예전 강조 줄은 이제 강조 칸
-  headRow.innerHTML = '<th class="txt">기간</th>' + metricRows.map(([label]) => `<th>${label}</th>`).join('');
+  const emCls = label => label === '총비용' || /전환매출액$/.test(label) ? 'num em' : 'num';   // 예전 강조 줄은 이제 강조 칸
+  headRow.innerHTML = '<th class="txt">기간</th>' + metricRows.map(([label]) => `<th>${SHOWN ? label.replace(/^(구매완료|총) (.*)$/, '<span class="th2">$1 <br>$2</span>') : label}</th>`).join('');
   bodyEl.innerHTML = months.map(m =>
     `<tr><td class="txt">${escapeHtml(m.periodLabel)}</td>${metricRows.map(([label, cellFn]) => `<td class="${emCls(label)}">${cellFn(m)}</td>`).join('')}</tr>`
   ).join('') + `<tr class="total-row"><td class="txt">합계</td>${metricRows.map(([label, , totalFn]) => `<td class="${emCls(label)}">${totalFn()}</td>`).join('')}</tr>`;
@@ -448,7 +476,8 @@
   document.getElementById('footnote').innerHTML =
     '<b>포함된 보고서</b> : ' + sourceList + '<br>' +
     '생성 : ' + escapeHtml(DATA.generatedAt) + ' · 매체가 2개 이상인 기간은 전체 매체 합산 수치입니다.'
-    + (HAS_USD ? ' 달러로 집행한 매체는 합산에서 빼고 따로 적었습니다.' : '');
+    + (HAS_USD ? ' 달러로 집행한 매체는 합산에서 빼고 따로 적었습니다.' : '')
+    + (SHOWN ? ' 총 전환은 네이버가 집계한 모든 전환 유형(구매완료, 장바구니 담기 등)의 합이며, 전환이 한 가지인 매체는 그 전환을 더했습니다.' : '');
 
   // ---------- 글자 크기, 화면 폭 조절 (광고 보고서와 같은 버튼) ----------
   // 조정 버튼의 숫자를 누르면 그 자리에서 직접 입력할 수 있다. Enter 또는 바깥 클릭 = 적용, Esc = 취소.

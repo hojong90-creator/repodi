@@ -106,6 +106,11 @@
 
   .metric-grid{overflow:hidden;margin-right:-4px;}
   .metric-item{float:left;width:25%;position:relative;margin:0 0 4px 0;padding:0;}
+  /* 1줄 다섯 칸, 2~3줄은 '구매완료' / '총 전환' 이름 + 세 칸 (2.054) */
+  .metric-item.w5{width:20%;}
+  .metric-item.w3{width:26.66%;}
+  .metric-cap{float:left;width:20%;padding:6px 0 6px 2px;font-size:12px;font-weight:600;color:#55635A;}
+  .metric-cap.first{clear:left;}
   .metric-item-inner{
     display:block;margin:0 4px 0 0;padding:5px 6px;
     border:1px solid #CFD8D2;border-radius:4px;background:#FFFFFF;
@@ -170,7 +175,7 @@
 <div class="wrap">
   <div id="appHead">
     <img id="logo" src="assets/logo.png">
-    <h1>레포디<span id="appVersion">ver 2.053</span></h1>
+    <h1>레포디<span id="appVersion">ver 2.056</span></h1>
     <button id="shortcutBtn" type="button" onclick="makeDesktopShortcut()" title="바탕화면에 레포디 바로가기를 다시 만듭니다">바탕화면 바로가기</button>
     <button id="guideBtn" type="button" onclick="openGuide()" title="사용가이드 PDF를 엽니다">사용가이드</button>
   </div>
@@ -205,16 +210,21 @@
       <div class="field">
         <label class="cap">보고서에 표시할 항목 (선택)</label>
         <div class="metric-grid" id="metricGrid">
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="impressions" checked><span class="chk-box"></span>노출수</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="clicks" checked><span class="chk-box"></span>클릭수</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="ctr" checked><span class="chk-box"></span>클릭률</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="cpc" checked><span class="chk-box"></span>평균 CPC</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="cost" checked><span class="chk-box"></span>총비용</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="conversions" checked><span class="chk-box"></span>전환수</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="revenue" checked><span class="chk-box"></span>전환매출액</label></div>
-          <div class="metric-item"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="roas" checked><span class="chk-box"></span>ROAS</label></div>
+          <div class="metric-item w5"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="impressions" checked><span class="chk-box"></span>노출수</label></div>
+          <div class="metric-item w5"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="clicks" checked><span class="chk-box"></span>클릭수</label></div>
+          <div class="metric-item w5"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="ctr" checked><span class="chk-box"></span>클릭률</label></div>
+          <div class="metric-item w5"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="cpc" checked><span class="chk-box"></span>평균 CPC</label></div>
+          <div class="metric-item w5"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="cost" checked><span class="chk-box"></span>총비용</label></div>
+          <div class="metric-cap first">구매완료</div>
+          <div class="metric-item w3"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="conversions" checked><span class="chk-box"></span>전환수</label></div>
+          <div class="metric-item w3"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="revenue" checked><span class="chk-box"></span>전환매출액</label></div>
+          <div class="metric-item w3"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="roas" checked><span class="chk-box"></span>ROAS</label></div>
+          <div class="metric-cap first">총 전환</div>
+          <div class="metric-item w3"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="convTotal"><span class="chk-box"></span>전환수</label></div>
+          <div class="metric-item w3"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="revTotal"><span class="chk-box"></span>전환매출액</label></div>
+          <div class="metric-item w3"><label class="metric-item-inner"><input type="checkbox" class="metricChk" value="roasTotal"><span class="chk-box"></span>ROAS</label></div>
         </div>
-        <div class="hint">매출 없이 전환만 있으면 전환매출액, ROAS 대신 CVR, CPA가 나옵니다.</div>
+        <div class="hint">매출 없이 전환만 있으면 전환매출액, ROAS 대신 CVR, CPA가 나옵니다.<br>총 전환(구매완료 + 장바구니 등)은 네이버, GFA 파일에 그 항목이 있을 때 나옵니다.</div>
       </div>
 
       <div class="field">
@@ -901,7 +911,7 @@ function getPendingHtmlPath(){
   return fso.GetSpecialFolder(2).Path + "\\ad_report_pending.html";
 }
 
-function resolvePendingReport(){
+function resolvePendingReport(notes){
   var pending = getPendingHtmlPath();
   var info = pending + ".txt";
   var target = "";
@@ -920,7 +930,7 @@ function resolvePendingReport(){
       fso.CopyFile(pending, target, true);
       lastOutputPath = target;
       showReportBtn(true);
-      setStatus("기존 보고서를 덮어써서 완료되었습니다!", "ok");
+      setStatus("기존 보고서를 덮어써서 완료되었습니다!" + (notes || ""), "ok");
     } else {
       setStatus("생성을 취소했습니다. 기존 보고서는 그대로 남아 있습니다.", "");
     }
@@ -931,6 +941,17 @@ function resolvePendingReport(){
   try { fso.DeleteFile(info, true); } catch (e) {}
 }
 
+function readNotes(exec){
+  var notes = "";
+  try {
+    var lines = exec.StdOut.ReadAll().split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].indexOf("NOTE: ") === 0) { notes += "\n" + lines[i].substring(6); }
+    }
+  } catch (e) {}
+  return notes;
+}
+
 function pollExec(exec, outputDir, beforeTime){
   if (exec.Status === 0) {
     window.setTimeout(function(){ pollExec(exec, outputDir, beforeTime); }, 300);
@@ -939,16 +960,19 @@ function pollExec(exec, outputDir, beforeTime){
 
   document.getElementById("generateBtn").disabled = false;
 
+  // 생성 스크립트가 남긴 안내(NOTE: ...)가 있으면 완료 문구 아래에 보여준다 (총 전환 항목이 없는 파일 등, 2.054)
+  var notes = readNotes(exec);
+
   if (exec.ExitCode === 0) {
     lastOutputPath = findLatestHtml(outputDir, beforeTime);
     showReportBtn(true);
     if (lastOutputPath) {
-      setStatus("완료되었습니다!", "ok");
+      setStatus("완료되었습니다!" + notes, "ok");
     } else {
       setStatus("생성은 완료됐지만 결과 파일을 찾지 못했습니다.\n'폴더 열기'로 직접 확인해주세요.", "err");
     }
   } else if (exec.ExitCode === 3) {
-    resolvePendingReport();
+    resolvePendingReport(notes);
   } else if (exec.ExitCode === 4) {
     // 지원하지 않는 통화처럼 사용자가 고칠 수 있는 문제: 생성 스크립트가 남긴 문구를 그대로 보여준다.
     var userMsg = "";
@@ -1065,7 +1089,7 @@ function pollTrendExec(exec, outputDir, beforeTime){
     lastOutputPath = findLatestHtml(outputDir, beforeTime);
     showReportBtn(true);
     if (lastOutputPath) {
-      setStatus("월별 추이 보고서가 완료되었습니다!", "ok");
+      setStatus("월별 추이 보고서가 완료되었습니다!" + readNotes(exec), "ok");
     } else {
       setStatus("생성은 완료됐지만 결과 파일을 찾지 못했습니다.\n'폴더 열기'로 직접 확인해주세요.", "err");
     }

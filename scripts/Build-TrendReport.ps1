@@ -61,6 +61,9 @@ if ($files.Count -eq 0) {
     throw "'파일 넣기'에 보고서(HTML)가 없고, '$ReportsDir' 폴더에서도 '$safeClient' 업체의 보고서를 찾지 못했습니다. (파일명이 'YYMM_${safeClient}_광고_보고서' 형식이어야 인식됩니다)"
 }
 
+# 총 전환 (2.055): 넣은 보고서 중 하나라도 그 항목을 켜고 만들었으면 보인다. 구매완료는 모든 보고서에서 꺼 두었을 때만 숨긴다
+$shown = @{ conversions = $false; revenue = $false; roas = $false; convTotal = $false; revTotal = $false; roasTotal = $false }
+$missing = @()
 $months = @()
 foreach ($f in $files) {
     $html = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
@@ -100,6 +103,21 @@ foreach ($f in $files) {
     }
     $m = Metrics-Combine $combineItems
 
+    # 네이버는 보고서의 총 전환, 전환이 하나뿐인 매체(지마켓, 옥션, 11번가, 오늘의집, 구글, 메타)는 그 전환을 더한다.
+    # 네이버 데이터에 총 전환이 없으면(2.053 이하 보고서, 파일에 항목이 없던 경우) 0이 아니라 빈 값($null)이다.
+    $ct = 0.0; $rt = 0.0
+    if ($data.naverAvailable) {
+        if ($null -eq $data.overview.convTotal) { $ct = $null } else { $ct = [double]$data.overview.convTotal }
+        if ($null -eq $data.overview.revTotal) { $rt = $null } else { $rt = [double]$data.overview.revTotal }
+    }
+    foreach ($it in @($combineItems | Select-Object -Skip 1)) {
+        if ($null -ne $ct) { $ct += [double]$it.conversions }
+        if ($null -ne $rt) { $rt += [double]$it.revenue }
+    }
+    if ($data.naverAvailable -and ($null -eq $ct -or $null -eq $rt)) { $missing += $f.Name }
+    foreach ($k in @('conversions', 'revenue', 'roas')) { if ($null -eq $data.visibleMetrics.$k -or $data.visibleMetrics.$k) { $shown[$k] = $true } }
+    foreach ($k in @('convTotal', 'revTotal', 'roasTotal')) { if ($data.visibleMetrics.$k -eq $true) { $shown[$k] = $true } }
+
     $months += [PSCustomObject]@{
         periodLabel = $periodLabel
         period      = $data.period
@@ -108,6 +126,8 @@ foreach ($f in $files) {
         impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
         cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
         revenue     = $m.revenue; roas = $m.roas
+        convTotal   = $ct; revTotal = $rt
+        roasTotal   = $(if ($null -eq $rt) { $null } elseif ($m.cost -gt 0) { [math]::Round($rt / $m.cost * 100, 2) } else { 0 })
         usdCost     = [math]::Round($usdCost, 2); usdConversions = [math]::Round($usdConv, 2)
     }
 }
@@ -119,7 +139,18 @@ $total = Metrics-Combine $months
 $total | Add-Member -NotePropertyName usdCost -NotePropertyValue ([math]::Round(($months | Measure-Object -Property usdCost -Sum).Sum, 2))
 $total | Add-Member -NotePropertyName usdConversions -NotePropertyValue ([math]::Round(($months | Measure-Object -Property usdConversions -Sum).Sum, 2))
 
+$sumCt = 0.0; $sumRt = 0.0
+foreach ($x in $months) {   # 한 달이라도 없으면 합계를 낼 수 없다
+    if ($null -eq $x.convTotal) { $sumCt = $null } elseif ($null -ne $sumCt) { $sumCt += $x.convTotal }
+    if ($null -eq $x.revTotal) { $sumRt = $null } elseif ($null -ne $sumRt) { $sumRt += $x.revTotal }
+}
+$total | Add-Member -NotePropertyName convTotal -NotePropertyValue $sumCt
+$total | Add-Member -NotePropertyName revTotal -NotePropertyValue $sumRt
+$total | Add-Member -NotePropertyName roasTotal -NotePropertyValue $(if ($null -eq $sumRt) { $null } elseif ($total.cost -gt 0) { [math]::Round($sumRt / $total.cost * 100, 2) } else { 0 })
+$totalOn = ($shown.convTotal -or $shown.revTotal -or $shown.roasTotal)
+
 $result = [PSCustomObject]@{
+    shown       = $(if ($totalOn) { [PSCustomObject]$shown } else { $null })
     generatedAt = (Get-Date -Format "yyyy-MM-dd HH:mm")
     clientName  = $safeClient
     authorInfo  = $AuthorInfo
@@ -158,6 +189,7 @@ if ($htmlDir -and -not (Test-Path -LiteralPath $htmlDir)) { New-Item -ItemType D
 [System.IO.File]::WriteAllText($HtmlOutputPath, $html, $enc)
 
 Write-Output "OK -> $HtmlOutputPath ($($months.Count)개월)"
+if ($totalOn -and $missing.Count) { [Console]::Out.WriteLine("NOTE: $($missing -join ', ') 보고서에는 총 전환이 없어 그 달과 합계가 '-'로 나옵니다. 총 전환 항목이 든 파일로 그 달 보고서를 다시 만들어 주세요.") }
 
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

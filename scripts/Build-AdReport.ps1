@@ -39,6 +39,7 @@ function Get-NaverCsv {
 
     # 문의, 신청을 전환으로 받는 광고주의 보고서에는 '구매완료 전환수' 대신 '총 전환수'만 있다.
     # 아래 집계가 컬럼 이름 하나만 보도록 여기서 맞춘다. (전환유형 보고서는 '총 전환수' 그대로 읽는다)
+    $noPurchase = ($raw[1] -notmatch '구매완료 전환수|전환 유형') -and ($raw[1] -match '총 전환수')
     if ($raw[1] -notmatch '구매완료 전환수|전환 유형') { $raw[1] = $raw[1] -replace '(^|,)"?총 전환수"?(?=,|$)', '$1구매완료 전환수' }
 
     $csvBody = $raw[1..($raw.Count - 1)] -join "`n"
@@ -47,7 +48,17 @@ function Get-NaverCsv {
     [PSCustomObject]@{
         Period = $period
         Rows   = $rows
+        # 총 전환 (2.054). '총 전환수'만 있는 파일은 위에서 이름을 바꿔 읽었으므로 그 컬럼이 곧 총 전환수다
+        TotalConvCol = $(if ($noPurchase) { '구매완료 전환수' } else { '총 전환수' })
+        TotalRevCol  = '총 전환매출액(원)'
+        NoPurchase   = $noPurchase
     }
+}
+
+function Get-NumOrNaN($Row, [string]$Col) {
+    # 컬럼이 없으면 NaN (0과 구별). 합쳐도 NaN이고, 지표로 바꿀 때 null이 된다. 총 전환에 쓴다 (2.054)
+    if ($null -eq $Row.PSObject.Properties[$Col]) { return [double]::NaN }
+    return [double](ToNum $Row.$Col)
 }
 
 function Get-NaverPeriod {
@@ -77,6 +88,7 @@ function Get-GfaCsv {
     if ($raw.Count -lt 2) { throw "$Path : 데이터가 없습니다." }
 
     # 네이버 검색광고와 같은 이유로 '총 전환수'만 있으면 컬럼 이름을 맞춘다.
+    $noPurchase = ($raw[0] -notmatch '구매완료 수') -and ($raw[0] -match '총 전환수')
     if ($raw[0] -notmatch '구매완료 수') { $raw[0] = $raw[0] -replace '(^|,)"?총 전환수"?(?=,|$)', '$1구매완료 수' }
 
     $csvBody = $raw -join "`n"
@@ -91,6 +103,10 @@ function Get-GfaCsv {
     [PSCustomObject]@{
         Period = $period
         Rows   = $rows
+        # 총 전환 (2.054). '총 전환수'만 있는 파일은 위에서 이름을 바꿔 읽었으므로 그 컬럼이 곧 총 전환수다
+        TotalConvCol = $(if ($noPurchase) { '구매완료 수' } else { '총 전환수' })
+        TotalRevCol  = '총 전환매출액'
+        NoPurchase   = $noPurchase
     }
 }
 
@@ -391,7 +407,8 @@ function ToNum {
 function Round2($v) { [math]::Round($v, 2) }
 
 function New-Metrics {
-    param([double]$Impressions, [double]$Clicks, [double]$Cost, [double]$Conversions, [double]$Revenue)
+    # ConvT, RevT: 총 전환수, 총 전환매출액 (2.054). 파일에 컬럼이 없으면 NaN이고 결과는 null이다 (0건과 구별)
+    param([double]$Impressions, [double]$Clicks, [double]$Cost, [double]$Conversions, [double]$Revenue, [double]$ConvT = [double]::NaN, [double]$RevT = [double]::NaN)
     $ctr = if ($Impressions -gt 0) { Round2(($Clicks / $Impressions) * 100) } else { 0 }
     $cpc = if ($Clicks -gt 0) { [math]::Round($Cost / $Clicks) } else { 0 }
     $roas = if ($Cost -gt 0) { Round2(($Revenue / $Cost) * 100) } else { 0 }
@@ -405,6 +422,9 @@ function New-Metrics {
         conversions = if ($Conversions -eq [math]::Truncate($Conversions)) { [int64]$Conversions } else { Round2 $Conversions }
         revenue     = [int64]$Revenue
         roas        = $roas
+        convTotal   = $(if ([double]::IsNaN($ConvT)) { $null } elseif ($ConvT -eq [math]::Truncate($ConvT)) { [int64]$ConvT } else { Round2 $ConvT })
+        revTotal    = $(if ([double]::IsNaN($RevT)) { $null } else { [int64]$RevT })
+        roasTotal   = $(if ([double]::IsNaN($RevT)) { $null } elseif ($Cost -gt 0) { Round2(($RevT / $Cost) * 100) } else { 0 })
     }
 }
 
@@ -420,23 +440,30 @@ public static class AdFast {
         double d;
         return double.TryParse(s, NumberStyles.Float | NumberStyles.AllowThousands, CultureInfo.CurrentCulture, out d) ? d : 0;
     }
-    public static void AddAgg(Hashtable a, double imp, double clk, double cost, double conv, double rev) {
+    static double D(object o) { return o == null ? double.NaN : (double)o; }
+    // ct, rt: 총 전환수, 총 전환매출액 (2.054). 없는 매체는 NaN이 쌓여 null로 나간다
+    public static void AddAgg(Hashtable a, double imp, double clk, double cost, double conv, double rev) { AddAgg(a, imp, clk, cost, conv, rev, double.NaN, double.NaN); }
+    public static void AddAgg(Hashtable a, double imp, double clk, double cost, double conv, double rev, double ct, double rt) {
+        a["ct"] = D(a["ct"]) + ct; a["rt"] = D(a["rt"]) + rt;
         a["imp"] = (double)a["imp"] + imp; a["clk"] = (double)a["clk"] + clk; a["cost"] = (double)a["cost"] + cost;
         a["conv"] = (double)a["conv"] + conv; a["rev"] = (double)a["rev"] + rev;
     }
     static Hashtable Slot(Hashtable map, string key) {
         Hashtable a = (Hashtable)map[key];
-        if (a == null) { a = new Hashtable(); a["imp"] = 0.0; a["clk"] = 0.0; a["cost"] = 0.0; a["conv"] = 0.0; a["rev"] = 0.0; map[key] = a; }
+        if (a == null) { a = new Hashtable(); a["imp"] = 0.0; a["clk"] = 0.0; a["cost"] = 0.0; a["conv"] = 0.0; a["rev"] = 0.0; a["ct"] = 0.0; a["rt"] = 0.0; map[key] = a; }
         return a;
     }
     // 캠페인별, 일별, 캠페인별 일별 합계를 한 행씩 쌓는다 (네이버 검색광고, GFA, 구글, 메타 공통).
     public static void AddChannelRow(Hashtable ch, string type, string campaign, string date, double imp, double clk, double cost, double conv, double rev) {
-        AddAgg((Hashtable)ch["total"], imp, clk, cost, conv, rev);
+        AddChannelRow(ch, type, campaign, date, imp, clk, cost, conv, rev, double.NaN, double.NaN);
+    }
+    public static void AddChannelRow(Hashtable ch, string type, string campaign, string date, double imp, double clk, double cost, double conv, double rev, double ct, double rt) {
+        AddAgg((Hashtable)ch["total"], imp, clk, cost, conv, rev, ct, rt);
         string c = type + "\t" + campaign;
-        AddAgg(Slot((Hashtable)ch["camp"], c), imp, clk, cost, conv, rev);
+        AddAgg(Slot((Hashtable)ch["camp"], c), imp, clk, cost, conv, rev, ct, rt);
         if (string.IsNullOrEmpty(date)) return;
-        AddAgg(Slot((Hashtable)ch["day"], date), imp, clk, cost, conv, rev);
-        AddAgg(Slot((Hashtable)ch["campDay"], c + "\t" + date), imp, clk, cost, conv, rev);
+        AddAgg(Slot((Hashtable)ch["day"], date), imp, clk, cost, conv, rev, ct, rt);
+        AddAgg(Slot((Hashtable)ch["campDay"], c + "\t" + date), imp, clk, cost, conv, rev, ct, rt);
     }
 }
 "@
@@ -668,12 +695,15 @@ public static class OhouseCsv {
         foreach (DictionaryEntry e in mine) seen[e.Key] = true;
         return added;
     }
-    // map 전체 합계: 노출, 클릭, 비용, 전환, 매출, 전환이 없는 묶음의 비용
+    static double D(object o) { return o == null ? double.NaN : (double)o; }
+    // map 전체 합계: 노출, 클릭, 비용, 전환, 매출, 전환이 없는 묶음의 비용, 총 전환수, 총 전환매출액, 총 전환이 없는 묶음의 비용 (뒤 셋은 네이버만, 없으면 NaN)
     public static double[] Totals(Hashtable map) {
-        double[] t = new double[6];
+        double[] t = new double[9];
         foreach (Hashtable a in map.Values) {
             t[0] += (double)a["imp"]; t[1] += (double)a["clk"]; t[2] += (double)a["cost"]; t[3] += (double)a["conv"]; t[4] += (double)a["rev"];
             if ((double)a["conv"] == 0) t[5] += (double)a["cost"];
+            t[6] += D(a["ct"]); t[7] += D(a["rt"]);
+            if (D(a["ct"]) == 0) t[8] += (double)a["cost"];
         }
         return t;
     }
@@ -775,6 +805,7 @@ public static class NaverCsv {
             int imp = Col(h, "노출수"), clk = Col(h, "클릭수"), cost = Col(h, "총비용"), rev = Col(h, "구매완료 전환매출액(원)");
             int conv = Col(h, "구매완료 전환수");
             if (conv < 0) conv = Col(h, "총 전환수");
+            int ctc = Col(h, "총 전환수"), rtc = Col(h, "총 전환매출액(원)");   // 총 전환 (2.054). 컬럼이 없으면 NaN
             Dictionary<string, string> pool = new Dictionary<string, string>();
             StringBuilder kb = new StringBuilder();
             int n = 0;
@@ -784,14 +815,16 @@ public static class NaverCsv {
                 n++;
                 double vi = Num(Cell(row, imp)), vc = Num(Cell(row, clk)), vs = Num(Cell(row, cost));
                 double vn = Num(Cell(row, conv)), vr = Num(Cell(row, rev));
-                if (vi == 0 && vc == 0 && vs == 0 && vn == 0 && vr == 0) continue;
+                double vt = ctc < 0 ? double.NaN : Num(Cell(row, ctc)), vu = rtc < 0 ? double.NaN : Num(Cell(row, rtc));
+                // 장바구니처럼 총 전환만 있는 줄도 합계에 들어가야 한다 (2.054)
+                if (vi == 0 && vc == 0 && vs == 0 && vn == 0 && vr == 0 && !(vt > 0) && !(vu > 0)) continue;
                 kb.Length = 0;
                 for (int i = 0; i < k.Length; i++) { if (i > 0) kb.Append('\t'); kb.Append(Cell(row, k[i])); }
                 string key = kb.ToString();
                 Hashtable a = (Hashtable)map[key];
                 if (a == null) {
                     a = new Hashtable();
-                    a["imp"] = 0.0; a["clk"] = 0.0; a["cost"] = 0.0; a["conv"] = 0.0; a["rev"] = 0.0;
+                    a["imp"] = 0.0; a["clk"] = 0.0; a["cost"] = 0.0; a["conv"] = 0.0; a["rev"] = 0.0; a["ct"] = 0.0; a["rt"] = 0.0;
                     for (int j = 0; j < m.Length; j++) {
                         string v = Cell(row, m[j]), p;
                         if (pool.TryGetValue(v, out p)) v = p; else pool[v] = v;
@@ -801,6 +834,7 @@ public static class NaverCsv {
                 }
                 a["imp"] = (double)a["imp"] + vi; a["clk"] = (double)a["clk"] + vc; a["cost"] = (double)a["cost"] + vs;
                 a["conv"] = (double)a["conv"] + vn; a["rev"] = (double)a["rev"] + vr;
+                a["ct"] = (double)a["ct"] + vt; a["rt"] = (double)a["rt"] + vu;
             }
             return n;
         }
@@ -816,12 +850,13 @@ public static class NaverCsv {
             Hashtable b = (Hashtable)dst[key];
             if (b == null) {
                 b = new Hashtable();
-                b["imp"] = 0.0; b["clk"] = 0.0; b["cost"] = 0.0; b["conv"] = 0.0; b["rev"] = 0.0;
+                b["imp"] = 0.0; b["clk"] = 0.0; b["cost"] = 0.0; b["conv"] = 0.0; b["rev"] = 0.0; b["ct"] = 0.0; b["rt"] = 0.0;
                 for (int i = 0; i < metaCols.Length; i++) b[metaCols[i]] = (a[metaCols[i]] as string) ?? "";
                 dst[key] = b;
             }
             b["imp"] = (double)b["imp"] + (double)a["imp"]; b["clk"] = (double)b["clk"] + (double)a["clk"]; b["cost"] = (double)b["cost"] + (double)a["cost"];
             b["conv"] = (double)b["conv"] + (double)a["conv"]; b["rev"] = (double)b["rev"] + (double)a["rev"];
+            b["ct"] = (double)b["ct"] + (double)a["ct"]; b["rt"] = (double)b["rt"] + (double)a["rt"];
         }
         return dst;
     }
@@ -840,7 +875,13 @@ public static class NaverCsv {
         StringBuilder sb = new StringBuilder(list.Count * 110 + 200);
         sb.Append("{\"cols\":[");
         for (int i = 0; i < names.Length; i++) { JsonStr(sb, names[i]); sb.Append(','); }
-        sb.Append("\"impressions\",\"clicks\",\"ctr\",\"cost\",\"cpc\",\"conversions\",\"revenue\",\"roas\"],\"rows\":[");
+        sb.Append("\"impressions\",\"clicks\",\"ctr\",\"cost\",\"cpc\",\"conversions\",\"revenue\",\"roas\"");
+        // 총 전환은 파일에 있을 때만 싣는다 (없는 항목으로 큰 파일을 더 키우지 않게)
+        bool hasCt = false, hasRt = false;
+        foreach (Hashtable a in list) { if (!double.IsNaN((double)a["ct"])) hasCt = true; if (!double.IsNaN((double)a["rt"])) hasRt = true; if (hasCt && hasRt) break; }
+        if (hasCt) sb.Append(",\"convTotal\"");
+        if (hasRt) sb.Append(",\"revTotal\",\"roasTotal\"");
+        sb.Append("],\"rows\":[");
         for (int n = 0; n < list.Count; n++) {
             Hashtable a = list[n];
             double imp = (double)a["imp"], clk = (double)a["clk"], cost = (double)a["cost"], conv = (double)a["conv"], rev = (double)a["rev"];
@@ -855,6 +896,12 @@ public static class NaverCsv {
             sb.Append(conv == Math.Truncate(conv) ? ((long)conv).ToString(CultureInfo.InvariantCulture) : Dbl(Math.Round(conv, 2))).Append(',');
             sb.Append(((long)rev).ToString(CultureInfo.InvariantCulture)).Append(',');
             sb.Append(Dbl(cost > 0 ? Math.Round(rev / cost * 100, 2) : 0.0));
+            if (hasCt) { double ct = (double)a["ct"]; sb.Append(',').Append(double.IsNaN(ct) ? "null" : Dbl(Math.Round(ct, 2))); }
+            if (hasRt) {
+                double rt = (double)a["rt"];
+                if (double.IsNaN(rt)) sb.Append(",null,null");
+                else sb.Append(',').Append(((long)rt).ToString(CultureInfo.InvariantCulture)).Append(',').Append(Dbl(cost > 0 ? Math.Round(rt / cost * 100, 2) : 0.0));
+            }
             sb.Append(']');
         }
         sb.Append("]}");
@@ -884,14 +931,28 @@ public static class NaverCsv {
 }
 '@
 
-function New-Agg { @{ imp = 0.0; clk = 0.0; cost = 0.0; conv = 0.0; rev = 0.0 } }
+function New-Agg { @{ imp = 0.0; clk = 0.0; cost = 0.0; conv = 0.0; rev = 0.0; ct = 0.0; rt = 0.0 } }   # ct, rt: 총 전환수, 총 전환매출액 (2.054)
 
 function Add-Agg {
-    param($Agg, $Imp, $Clk, $Cost, $Conv, $Rev)
+    param($Agg, $Imp, $Clk, $Cost, $Conv, $Rev, $ConvT = [double]::NaN, $RevT = [double]::NaN)
+    $Agg.ct += $ConvT; $Agg.rt += $RevT
     $Agg.imp += $Imp; $Agg.clk += $Clk; $Agg.cost += $Cost; $Agg.conv += $Conv; $Agg.rev += $Rev
 }
 
-function Metrics-FromAgg { param($Agg) New-Metrics -Impressions $Agg.imp -Clicks $Agg.clk -Cost $Agg.cost -Conversions $Agg.conv -Revenue $Agg.rev }
+function ConvertTo-NaN($v) { if ($null -eq $v) { return [double]::NaN }; return [double]$v }
+
+function Metrics-FromAgg {
+    # 오늘의집 묶음(OhouseCsv)에는 ct, rt가 없다 → NaN
+    param($Agg)
+    New-Metrics -Impressions $Agg.imp -Clicks $Agg.clk -Cost $Agg.cost -Conversions $Agg.conv -Revenue $Agg.rev -ConvT (ConvertTo-NaN $Agg.ct) -RevT (ConvertTo-NaN $Agg.rt)
+}
+
+function Get-TotalSum($Rows, [string]$Prop) {
+    # 줄 하나라도 총 전환이 없으면 합계도 없는 것(NaN)으로 본다
+    $sum = 0.0
+    foreach ($r in $Rows) { $sum += (ConvertTo-NaN $r.$Prop) }
+    return $sum
+}
 
 function Metrics-FromChannelAgg {
     # 달러 보고서는 광고비가 소수라서 정수로 자르지 않는다.
@@ -1251,20 +1312,20 @@ if ($hasPlacement) {
     [void][NaverCsv]::Aggregate($placementFile, $plCols, $plCols, $plMap)
 
     foreach ($r in $plMap.Values) {
-        $imp = $r.imp; $clk = $r.clk; $cost = $r.cost; $conv = $r.conv; $rev = $r.rev
+        $imp = $r.imp; $clk = $r.clk; $cost = $r.cost; $conv = $r.conv; $rev = $r.rev; $tc = $r.ct; $tr = $r.rt
 
         $pKey = "$($r.'캠페인유형')|$($r.'캠페인')|$($r.'광고그룹')|$($r.'검색/콘텐츠 매체')|$($r.'매체이름')"
         if (-not $placementAgg.ContainsKey($pKey)) {
             $placementAgg[$pKey] = New-Agg
             $placementMeta[$pKey] = $r
         }
-        [AdFast]::AddAgg($placementAgg[$pKey], $imp, $clk, $cost, $conv, $rev)
+        [AdFast]::AddAgg($placementAgg[$pKey], $imp, $clk, $cost, $conv, $rev, $tc, $tr)
 
         $ct = $r.'캠페인유형'
-        [AdFast]::AddChannelRow($naverChannel, $ct, $r.'캠페인', $r.'일별', $imp, $clk, $cost, $conv, $rev)
+        [AdFast]::AddChannelRow($naverChannel, $ct, $r.'캠페인', $r.'일별', $imp, $clk, $cost, $conv, $rev, $tc, $tr)
         if (-not $byCampaignTypeAgg.ContainsKey($ct)) { $byCampaignTypeAgg[$ct] = New-Agg }
-        [AdFast]::AddAgg($byCampaignTypeAgg[$ct], $imp, $clk, $cost, $conv, $rev)
-        [AdFast]::AddAgg($saAgg, $imp, $clk, $cost, $conv, $rev)
+        [AdFast]::AddAgg($byCampaignTypeAgg[$ct], $imp, $clk, $cost, $conv, $rev, $tc, $tr)
+        [AdFast]::AddAgg($saAgg, $imp, $clk, $cost, $conv, $rev, $tc, $tr)
     }
 
     $byPlacement = @(foreach ($pKey in $placementAgg.Keys) {
@@ -1283,7 +1344,7 @@ if ($hasPlacement) {
             cpc          = $m.cpc
             conversions  = $m.conversions
             revenue      = $m.revenue
-            roas         = $m.roas
+            roas         = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
 
@@ -1295,7 +1356,7 @@ if ($hasPlacement) {
             type        = $ct
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
 
@@ -1309,6 +1370,7 @@ $topKeywordsByConv = @()
 $keywordTotalCost = $null
 $keywordUniqueCount = 0
 $zeroConvSpend = 0
+$zeroConvSpendTotal = $null   # 총 전환 기준 (2.054)
 $keywordPeriod = $null
 $keywordDimension = '검색어'
 $keywordShownCount = 0
@@ -1352,6 +1414,7 @@ if ($hasKeyword) {
     $topKeywordsByConv = @()   # 화면에서 쓰지 않는다 (2.032부터 비움)
     $keywordTotals = $kwResult.Totals
     $zeroConvSpend = $keywordTotals[5]
+    if (-not [double]::IsNaN($keywordTotals[6])) { $zeroConvSpendTotal = [int64]$keywordTotals[8] }
     $keywordUniqueCount = $kwResult.Unique
     $keywordTotalCost = $keywordTotals[2]
 
@@ -1375,9 +1438,9 @@ if (-not $hasPlacement -and $hasKeyword) {
         $byCampaignTypeAgg = @{}
         foreach ($r in $kbMap.Values) {
             $ct = $r.'캠페인유형'
-            [AdFast]::AddChannelRow($naverChannel, $ct, $r.'캠페인', $r.'일별', $r.imp, $r.clk, $r.cost, $r.conv, $r.rev)
+            [AdFast]::AddChannelRow($naverChannel, $ct, $r.'캠페인', $r.'일별', $r.imp, $r.clk, $r.cost, $r.conv, $r.rev, $r.ct, $r.rt)
             if (-not $byCampaignTypeAgg.ContainsKey($ct)) { $byCampaignTypeAgg[$ct] = New-Agg }
-            [AdFast]::AddAgg($byCampaignTypeAgg[$ct], $r.imp, $r.clk, $r.cost, $r.conv, $r.rev)
+            [AdFast]::AddAgg($byCampaignTypeAgg[$ct], $r.imp, $r.clk, $r.cost, $r.conv, $r.rev, $r.ct, $r.rt)
         }
         $byCampaignType = @(foreach ($ct in $byCampaignTypeAgg.Keys) {
             $m = Metrics-FromAgg $byCampaignTypeAgg[$ct]
@@ -1385,7 +1448,7 @@ if (-not $hasPlacement -and $hasKeyword) {
                 type        = $ct
                 impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
                 cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-                revenue     = $m.revenue; roas = $m.roas
+                revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
             }
         })
         $placementPeriod = $keywordPeriod
@@ -1405,12 +1468,13 @@ if ($hasHourly) {
     $hourlyRows = @(foreach ($r in $hourly.Rows) {
         $imp = ToNum $r.'노출수'; $clk = ToNum $r.'클릭수'; $cost = ToNum $r.'총비용'
         $conv = ToNum $r.'구매완료 전환수'; $rev = ToNum $r.'구매완료 전환매출액(원)'
-        $m = New-Metrics -Impressions $imp -Clicks $clk -Cost $cost -Conversions $conv -Revenue $rev
+        $tc = Get-NumOrNaN $r $hourly.TotalConvCol; $tr = Get-NumOrNaN $r $hourly.TotalRevCol
+        $m = New-Metrics -Impressions $imp -Clicks $clk -Cost $cost -Conversions $conv -Revenue $rev -ConvT $tc -RevT $tr
         [PSCustomObject]@{
             hour        = $r.'시간대별'
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $hourlyTotalCost = ($hourlyRows | Measure-Object -Property cost -Sum).Sum
@@ -1431,7 +1495,8 @@ if ($hasRegion) {
     $regionRows = @(foreach ($r in $region.Rows) {
         $imp = ToNum $r.'노출수'; $clk = ToNum $r.'클릭수'; $cost = ToNum $r.'총비용'
         $conv = ToNum $r.'구매완료 전환수'; $rev = ToNum $r.'구매완료 전환매출액(원)'
-        $m = New-Metrics -Impressions $imp -Clicks $clk -Cost $cost -Conversions $conv -Revenue $rev
+        $tc = Get-NumOrNaN $r $region.TotalConvCol; $tr = Get-NumOrNaN $r $region.TotalRevCol
+        $m = New-Metrics -Impressions $imp -Clicks $clk -Cost $cost -Conversions $conv -Revenue $rev -ConvT $tc -RevT $tr
         $name = $r.'지역'
         if ($name -eq '-') { $name = '지역 미상' }
         [PSCustomObject]@{
@@ -1439,7 +1504,7 @@ if ($hasRegion) {
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc
             avgRank     = if ($hasAvgRank) { ToNum $r.'평균노출순위' } else { $null }
-            conversions = $m.conversions; revenue = $m.revenue; roas = $m.roas
+            conversions = $m.conversions; revenue = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $regionRows = @($regionRows | Sort-Object -Property cost -Descending)
@@ -1467,9 +1532,10 @@ if ($gfaAvailable) {
     foreach ($r in $gfa.Rows) {
         $imp = ToNum $r.'노출수'; $clk = ToNum $r.'클릭수'; $cost = ToNum $r.'총비용'
         $conv = ToNum $r.'구매완료 수'; $rev = ToNum $r.'구매완료 전환매출액'
+        $tc = Get-NumOrNaN $r $gfa.TotalConvCol; $tr = Get-NumOrNaN $r $gfa.TotalRevCol
 
-        Add-Agg -Agg $gfaTotalAgg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
-        [AdFast]::AddChannelRow($gfaChannel, $r.'캠페인 목적', $r.'캠페인 이름', $r.'기간', $imp, $clk, $cost, $conv, $rev)
+        Add-Agg -Agg $gfaTotalAgg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev -ConvT $tc -RevT $tr
+        [AdFast]::AddChannelRow($gfaChannel, $r.'캠페인 목적', $r.'캠페인 이름', $r.'기간', $imp, $clk, $cost, $conv, $rev, $tc, $tr)
 
         # 광고 계정 단위로 받은 보고서(광고 계정 이름 · 기간 · 연령 및 성별)에는 캠페인 컬럼이 없다.
         # 없는 컬럼은 $null이라 그대로 ContainsKey에 넣으면 오류로 멈춘다 (2.050). 이때는 캠페인별 집계를 비워 둔다 (화면에서 그 부분을 숨김)
@@ -1480,14 +1546,14 @@ if ($gfaAvailable) {
                 if (-not $objective) { $objective = '' }
                 $gfaCampaignAgg[$cname] = @{ agg = (New-Agg); objective = $objective; id = $r.'캠페인 ID' }
             }
-            Add-Agg -Agg $gfaCampaignAgg[$cname].agg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
+            Add-Agg -Agg $gfaCampaignAgg[$cname].agg -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev -ConvT $tc -RevT $tr
         }
 
         # '연령 및 성별' 없이 캠페인 단위로만 받은 보고서는 연령·성별 집계를 비워 둔다 (화면에서 그 부분을 숨김)
         $seg = $r.'연령 및 성별'
         if ($seg) {
             if (-not $gfaSegmentAgg.ContainsKey($seg)) { $gfaSegmentAgg[$seg] = New-Agg }
-            Add-Agg -Agg $gfaSegmentAgg[$seg] -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
+            Add-Agg -Agg $gfaSegmentAgg[$seg] -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev -ConvT $tc -RevT $tr
         }
 
         # '기간'(일자) 컬럼은 GFA 리포트 종류에 따라 없을 수 있다 (예: 캠페인×세그먼트 요약형).
@@ -1495,7 +1561,7 @@ if ($gfaAvailable) {
         $d = $r.'기간'
         if ($d) {
             if (-not $gfaDateAgg.ContainsKey($d)) { $gfaDateAgg[$d] = New-Agg }
-            Add-Agg -Agg $gfaDateAgg[$d] -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
+            Add-Agg -Agg $gfaDateAgg[$d] -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev -ConvT $tc -RevT $tr
         }
     }
 
@@ -1512,7 +1578,7 @@ if ($gfaAvailable) {
             objective   = $entry.objective
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $gfaByCampaign = @($gfaByCampaign | Sort-Object -Property cost -Descending)
@@ -1523,7 +1589,7 @@ if ($gfaAvailable) {
             segment     = $seg
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $gfaBySegment = @($gfaBySegment | Sort-Object -Property cost -Descending)
@@ -1534,7 +1600,7 @@ if ($gfaAvailable) {
             date        = $d
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $gfaByDate = @($gfaByDate | Sort-Object -Property date)
@@ -1564,24 +1630,24 @@ if ($hasDow) {
     [void][NaverCsv]::Aggregate($dowFile, $dwKeys, $dwKeys, $dwMap)
 
     foreach ($r in $dwMap.Values) {
-        $imp = $r.imp; $clk = $r.clk; $cost = $r.cost; $conv = $r.conv; $rev = $r.rev
+        $imp = $r.imp; $clk = $r.clk; $cost = $r.cost; $conv = $r.conv; $rev = $r.rev; $tc = $r.ct; $tr = $r.rt
 
         if ($hasDevCol) {
             $dev = $r.'PC/모바일 매체'
             if (-not $deviceAgg.ContainsKey($dev)) { $deviceAgg[$dev] = New-Agg }
-            [AdFast]::AddAgg($deviceAgg[$dev], $imp, $clk, $cost, $conv, $rev)
+            [AdFast]::AddAgg($deviceAgg[$dev], $imp, $clk, $cost, $conv, $rev, $tc, $tr)
         }
 
         if ($hasDateCol) {
             $dt = $r.'일별'
             if (-not $dateAgg.ContainsKey($dt)) { $dateAgg[$dt] = New-Agg }
-            [AdFast]::AddAgg($dateAgg[$dt], $imp, $clk, $cost, $conv, $rev)
+            [AdFast]::AddAgg($dateAgg[$dt], $imp, $clk, $cost, $conv, $rev, $tc, $tr)
         }
 
         if ($hasWdCol) {
             $wd = $r.'요일별'
             if (-not $weekdayAgg.ContainsKey($wd)) { $weekdayAgg[$wd] = New-Agg }
-            [AdFast]::AddAgg($weekdayAgg[$wd], $imp, $clk, $cost, $conv, $rev)
+            [AdFast]::AddAgg($weekdayAgg[$wd], $imp, $clk, $cost, $conv, $rev, $tc, $tr)
         }
     }
 
@@ -1591,7 +1657,7 @@ if ($hasDow) {
             device      = $k
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $byDevice = @($byDevice | Sort-Object -Property cost -Descending)
@@ -1602,7 +1668,7 @@ if ($hasDow) {
             date        = $k
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $byDate = @($byDate | Sort-Object -Property date)
@@ -1615,7 +1681,7 @@ if ($hasDow) {
                 weekday     = $k
                 impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
                 cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-                revenue     = $m.revenue; roas = $m.roas
+                revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
             }
         }
     })
@@ -1627,7 +1693,7 @@ if ($hasDow) {
                 weekday     = $k
                 impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
                 cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-                revenue     = $m.revenue; roas = $m.roas
+                revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
             }
         }
     }
@@ -2074,7 +2140,7 @@ function DateAgg-ToRows {
             date        = $k
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     return , @($rows | Sort-Object -Property date)
@@ -2119,27 +2185,47 @@ if ($elevenstAvailable) {
 # 구매완료 전환이 1건 이상 발생한 상품만 싣는다. 전체 상품 수는 표 설명에 함께 보여준다.
 $gfaByProduct = @()
 $gfaProductCount = 0
+$gfaProductBasis = 'purchase'
+$gfaTotalFromProduct = $false
+$totalSelected = [bool](@($VisibleMetrics -split ',' | Where-Object { @('convTotal', 'revTotal', 'roasTotal') -contains $_.Trim() }).Count)
 if ($gfaProductFile) {
     $gfaProdAgg = [ordered]@{}
-    foreach ($r in (Get-GfaCsv -Path $gfaProductFile).Rows) {
+    $gfaProdAll = New-Agg
+    $gfaProd = Get-GfaCsv -Path $gfaProductFile
+    foreach ($r in $gfaProd.Rows) {
+        $tc = Get-NumOrNaN $r $gfaProd.TotalConvCol; $tr = Get-NumOrNaN $r $gfaProd.TotalRevCol
         $key = "$($r.'쇼핑몰 상품 ID')|$($r.'캠페인 ID')"
         if (-not $gfaProdAgg.Contains($key)) { $gfaProdAgg[$key] = @{ agg = (New-Agg); row = $r } }
-        Add-Agg -Agg $gfaProdAgg[$key].agg -Imp (ToNum $r.'노출수') -Clk (ToNum $r.'클릭수') -Cost (ToNum $r.'총비용') -Conv (ToNum $r.'구매완료 수') -Rev (ToNum $r.'구매완료 전환매출액')
+        Add-Agg -Agg $gfaProdAgg[$key].agg -Imp (ToNum $r.'노출수') -Clk (ToNum $r.'클릭수') -Cost (ToNum $r.'총비용') -Conv (ToNum $r.'구매완료 수') -Rev (ToNum $r.'구매완료 전환매출액') -ConvT $tc -RevT $tr
+        Add-Agg -Agg $gfaProdAll -Imp (ToNum $r.'노출수') -Clk (ToNum $r.'클릭수') -Cost (ToNum $r.'총비용') -Conv (ToNum $r.'구매완료 수') -Rev (ToNum $r.'구매완료 전환매출액') -ConvT $tc -RevT $tr
     }
     $gfaProductCount = $gfaProdAgg.Count
+    # '총 전환'을 골랐고 파일에 있으면 총 전환이 있었던 상품을 싣는다 (2.054)
+    if ($totalSelected -and -not [double]::IsNaN($gfaProdAll.ct) -and -not [double]::IsNaN($gfaProdAll.rt)) { $gfaProductBasis = 'total' }
     $gfaByProduct = @(foreach ($key in $gfaProdAgg.Keys) {
         $m = Metrics-FromAgg $gfaProdAgg[$key].agg
-        if ($m.conversions -lt 1) { continue }
+        if ($(if ($gfaProductBasis -eq 'total') { $m.convTotal } else { $m.conversions }) -lt 1) { continue }
         [PSCustomObject]@{
             product     = $gfaProdAgg[$key].row.'상품명'
             productId   = $gfaProdAgg[$key].row.'쇼핑몰 상품 ID'
             campaign    = $gfaProdAgg[$key].row.'캠페인 이름'
             impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue     = $m.revenue; roas = $m.roas
+            revenue     = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
-    $gfaByProduct = @($gfaByProduct | Sort-Object -Property revenue -Descending)
+    $gfaByProduct = @($gfaByProduct | Sort-Object -Property $(if ($gfaProductBasis -eq 'total') { 'revTotal' } else { 'revenue' }) -Descending)
+
+    # 성과 보고서를 '총 전환' 항목 없이 받았고 상품 성과 보고서에는 있으면, GFA 합계의 총 전환만 상품 보고서에서 가져온다 (2.054).
+    # 두 파일의 합계가 다른 계정이 있으므로(2.050) 노출, 클릭, 구매완료 수와 매출이 똑같을 때만. 캠페인별, 일별, 연령과 성별은 나눌 수 없어 비워 둔다.
+    if ($gfaOverview -and $null -eq $gfaOverview.convTotal -and $null -eq $gfaOverview.revTotal -and
+        -not [double]::IsNaN($gfaProdAll.ct) -and -not [double]::IsNaN($gfaProdAll.rt) -and
+        $gfaOverview.impressions -eq $gfaProdAll.imp -and $gfaOverview.clicks -eq $gfaProdAll.clk -and
+        $gfaOverview.conversions -eq $gfaProdAll.conv -and $gfaOverview.revenue -eq $gfaProdAll.rev) {
+        $gpm = New-Metrics -Impressions 0 -Clicks 0 -Cost $gfaOverview.cost -Conversions 0 -Revenue 0 -ConvT $gfaProdAll.ct -RevT $gfaProdAll.rt
+        $gfaOverview.convTotal = $gpm.convTotal; $gfaOverview.revTotal = $gpm.revTotal; $gfaOverview.roasTotal = $gpm.roasTotal
+        $gfaTotalFromProduct = $true
+    }
 }
 
 # ---------- 네이버 전환유형 보고서 (있는 경우에만) ----------
@@ -2216,7 +2302,7 @@ function ConvertTo-ChannelData {
             campaign     = $p[1]
             impressions  = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
             cost         = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-            revenue      = $m.revenue; roas = $m.roas
+            revenue      = $m.revenue; roas = $m.roas; convTotal = $m.convTotal; revTotal = $m.revTotal; roasTotal = $m.roasTotal
         }
     })
     $campaigns = @($campaigns | Sort-Object -Property cost -Descending)
@@ -2228,7 +2314,7 @@ function ConvertTo-ChannelData {
         $m = Metrics-FromChannelAgg $Channel.campDay[$k] $Currency
         [PSCustomObject]@{
             c = $campIndex[$k.Substring(0, $at)]; date = $k.Substring($at + 1)
-            impressions = $m.impressions; clicks = $m.clicks; cost = $m.cost; conversions = $m.conversions; revenue = $m.revenue
+            impressions = $m.impressions; clicks = $m.clicks; cost = $m.cost; conversions = $m.conversions; revenue = $m.revenue; convTotal = $m.convTotal; revTotal = $m.revTotal
         }
     })
 
@@ -2505,22 +2591,22 @@ if ($saOverview) {
     $saOverviewForTotal = $saOverview
     $saTotalSourceLabel = "지면별"
 } elseif ($hasHourly) {
-    $saOverviewForTotal = New-Metrics -Impressions $hourlyTotalImp -Clicks ($hourlyRows | Measure-Object -Property clicks -Sum).Sum -Cost $hourlyTotalCost -Conversions ($hourlyRows | Measure-Object -Property conversions -Sum).Sum -Revenue ($hourlyRows | Measure-Object -Property revenue -Sum).Sum
+    $saOverviewForTotal = New-Metrics -Impressions $hourlyTotalImp -Clicks ($hourlyRows | Measure-Object -Property clicks -Sum).Sum -Cost $hourlyTotalCost -Conversions ($hourlyRows | Measure-Object -Property conversions -Sum).Sum -Revenue ($hourlyRows | Measure-Object -Property revenue -Sum).Sum -ConvT (Get-TotalSum $hourlyRows 'convTotal') -RevT (Get-TotalSum $hourlyRows 'revTotal')
     $saTotalSourceLabel = "시간대별"
 } elseif ($hasKeyword) {
-    $saOverviewForTotal = New-Metrics -Impressions $keywordTotals[0] -Clicks $keywordTotals[1] -Cost $keywordTotals[2] -Conversions $keywordTotals[3] -Revenue $keywordTotals[4]
+    $saOverviewForTotal = New-Metrics -Impressions $keywordTotals[0] -Clicks $keywordTotals[1] -Cost $keywordTotals[2] -Conversions $keywordTotals[3] -Revenue $keywordTotals[4] -ConvT $keywordTotals[6] -RevT $keywordTotals[7]
     $saTotalSourceLabel = "검색어"
 } elseif ($hasRegion) {
-    $saOverviewForTotal = New-Metrics -Impressions ($regionRows | Measure-Object -Property impressions -Sum).Sum -Clicks ($regionRows | Measure-Object -Property clicks -Sum).Sum -Cost ($regionRows | Measure-Object -Property cost -Sum).Sum -Conversions ($regionRows | Measure-Object -Property conversions -Sum).Sum -Revenue ($regionRows | Measure-Object -Property revenue -Sum).Sum
+    $saOverviewForTotal = New-Metrics -Impressions ($regionRows | Measure-Object -Property impressions -Sum).Sum -Clicks ($regionRows | Measure-Object -Property clicks -Sum).Sum -Cost ($regionRows | Measure-Object -Property cost -Sum).Sum -Conversions ($regionRows | Measure-Object -Property conversions -Sum).Sum -Revenue ($regionRows | Measure-Object -Property revenue -Sum).Sum -ConvT (Get-TotalSum $regionRows 'convTotal') -RevT (Get-TotalSum $regionRows 'revTotal')
     $saTotalSourceLabel = "지역별(파워링크 전용, 참고치)"
 }
 
 $grandAgg = New-Agg
 if ($saOverviewForTotal) {
-    Add-Agg -Agg $grandAgg -Imp $saOverviewForTotal.impressions -Clk $saOverviewForTotal.clicks -Cost $saOverviewForTotal.cost -Conv $saOverviewForTotal.conversions -Rev $saOverviewForTotal.revenue
+    Add-Agg -Agg $grandAgg -Imp $saOverviewForTotal.impressions -Clk $saOverviewForTotal.clicks -Cost $saOverviewForTotal.cost -Conv $saOverviewForTotal.conversions -Rev $saOverviewForTotal.revenue -ConvT (ConvertTo-NaN $saOverviewForTotal.convTotal) -RevT (ConvertTo-NaN $saOverviewForTotal.revTotal)
 }
 if ($gfaAvailable) {
-    Add-Agg -Agg $grandAgg -Imp $gfaOverview.impressions -Clk $gfaOverview.clicks -Cost $gfaOverview.cost -Conv $gfaOverview.conversions -Rev $gfaOverview.revenue
+    Add-Agg -Agg $grandAgg -Imp $gfaOverview.impressions -Clk $gfaOverview.clicks -Cost $gfaOverview.cost -Conv $gfaOverview.conversions -Rev $gfaOverview.revenue -ConvT (ConvertTo-NaN $gfaOverview.convTotal) -RevT (ConvertTo-NaN $gfaOverview.revTotal)
 }
 $overview = Metrics-FromAgg $grandAgg
 
@@ -2530,7 +2616,7 @@ if ($gfaAvailable) {
         type        = "GFA"
         impressions = $gfaOverview.impressions; clicks = $gfaOverview.clicks; ctr = $gfaOverview.ctr
         cost        = $gfaOverview.cost; cpc = $gfaOverview.cpc; conversions = $gfaOverview.conversions
-        revenue     = $gfaOverview.revenue; roas = $gfaOverview.roas
+        revenue     = $gfaOverview.revenue; roas = $gfaOverview.roas; convTotal = $gfaOverview.convTotal; revTotal = $gfaOverview.revTotal; roasTotal = $gfaOverview.roasTotal
     }
 }
 $byCampaignType = @($byCampaignType | Sort-Object -Property cost -Descending)
@@ -2573,15 +2659,49 @@ if ($metaAvailable) { $channels += ConvertTo-ChannelData -Key 'meta' -Name '메�
 # 매출 데이터가 없고 전환만 있으면 문의, 신청을 전환으로 받는 광고주로 본다.
 # 이때는 쓸 수 없는 전환매출액, ROAS 대신 전환율(CVR), 전환당 비용(CPA)을 보여준다.
 $allOverviews = @($channels | ForEach-Object { $_.overview }) + @($gmOverview, $auOverview, $stOverview, $ohOverview | Where-Object { $_ })
-$leadMode = ((($allOverviews | Measure-Object -Property revenue -Sum).Sum -eq 0) -and (($allOverviews | Measure-Object -Property conversions -Sum).Sum -gt 0))
+# '총 전환' 항목만 받아 구매완료 매출이 없는 쇼핑 업체는, 총 전환을 골랐고 총 전환매출액이 있으면 문의 전환으로 보지 않는다 (2.054).
+$hasTotalRevenue = (@($allOverviews | Where-Object { $_.revTotal -gt 0 }).Count -gt 0)
+$leadMode = ((($allOverviews | Measure-Object -Property revenue -Sum).Sum -eq 0) -and (($allOverviews | Measure-Object -Property conversions -Sum).Sum -gt 0) -and -not ($totalSelected -and $hasTotalRevenue))
 
-$allMetricKeys = @('impressions','clicks','ctr','cpc','cost','conversions','cvr','cpa','revenue','roas')
+# 네이버 파일에 '구매완료' 항목이 없고 '총 전환수'만 있는지 (예전부터 그 값을 전환수 자리에 읽는다)
+$noPurchaseNames = @(); $purchaseNames = @()
+foreach ($nf in @(@('검색광고(지면별)', $placementFile), @("검색광고($keywordDimension)", $keywordFile), @('검색광고(키워드)', $keywordFile2))) {
+    if (-not $nf[1]) { continue }
+    $nh = @([NaverCsv]::Header($nf[1]))
+    if (($nh -contains '총 전환수') -and ($nh -notcontains '구매완료 전환수')) { $noPurchaseNames += $nf[0] } else { $purchaseNames += $nf[0] }
+}
+if ($hasHourly) { if ($hourly.NoPurchase) { $noPurchaseNames += '시간대별' } else { $purchaseNames += '시간대별' } }
+if ($hasRegion) { if ($region.NoPurchase) { $noPurchaseNames += '지역' } else { $purchaseNames += '지역' } }
+if ($gfaAvailable) { if ($gfa.NoPurchase) { $noPurchaseNames += 'GFA' } else { $purchaseNames += 'GFA' } }
+
+# 총 전환을 골랐는데 파일에 그 항목이 없으면 레포디 창에 알려 준다 (보고서는 광고주도 보므로 화면 위에는 적지 않는다)
+$userNotes = @()
+if ($totalSelected -and -not $leadMode) {
+    $lack = @()
+    if ($saOverviewForTotal -and ($null -eq $saOverviewForTotal.convTotal -or $null -eq $saOverviewForTotal.revTotal)) { $lack += '검색광고' }
+    if ($hasKeyword -and $hasPlacement -and ([double]::IsNaN($keywordTotals[6]) -or [double]::IsNaN($keywordTotals[7]))) { $lack += "검색광고($keywordDimension)" }
+    if ($hasHourly -and $hasPlacement -and [double]::IsNaN((Get-TotalSum $hourlyRows 'revTotal'))) { $lack += '시간대별' }
+    if ($gfaAvailable -and -not $gfaTotalFromProduct -and ($null -eq $gfaOverview.convTotal -or $null -eq $gfaOverview.revTotal)) { $lack += 'GFA 성과' }
+    if ($lack.Count) { $userNotes += "$($lack -join ', ') 파일에 '총 전환수'나 '총 전환매출액' 항목이 없어 그 부분에는 총 전환이 나오지 않습니다. 두 항목을 넣어 다시 받아 주세요." }
+    if ($gfaTotalFromProduct) {
+        $userNotes += "GFA 성과 파일에 '총 전환수', '총 전환매출액' 항목이 없어 GFA 합계만 상품 파일의 총 전환으로 채웠습니다. GFA 캠페인별, 일별, 연령과 성별에도 나오게 하려면 두 항목을 넣어 다시 받아 주세요."
+        $dataQuality.note = ($dataQuality.note + " GFA 합계의 총 전환수, 총 전환매출액은 GFA 상품 성과 보고서 기준입니다.").Trim()
+    }
+    if ($noPurchaseNames.Count -and $purchaseNames.Count) { $userNotes += "$($noPurchaseNames -join ', ') 파일에는 '구매완료' 항목이 없어, 그 부분의 구매완료 전환수에 총 전환수가 들어갔습니다." }
+}
+
+$allMetricKeys = @('impressions','clicks','ctr','cpc','cost','conversions','cvr','cpa','revenue','roas','convTotal','revTotal','roasTotal')
 $selectedMetricKeys = @($VisibleMetrics -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $visibleMetricsObj = [PSCustomObject]@{}
 foreach ($mk in $allMetricKeys) {
     $on = $selectedMetricKeys -contains $mk
-    if ($mk -eq 'cvr' -or $mk -eq 'cpa') { $on = $leadMode -and ($selectedMetricKeys -contains 'conversions') }
-    if ($leadMode -and ($mk -eq 'revenue' -or $mk -eq 'roas')) { $on = $false }
+    # 문의 전환 업체는 총 전환이 곧 전환수라, 총 전환만 골랐어도 전환수를 보인다 (2.056)
+    $convPicked = ($selectedMetricKeys -contains 'conversions') -or ($selectedMetricKeys -contains 'convTotal')
+    if ($leadMode -and $mk -eq 'conversions') { $on = $convPicked }
+    if ($mk -eq 'cvr' -or $mk -eq 'cpa') { $on = $leadMode -and $convPicked }
+    if ($leadMode -and (@('revenue', 'roas', 'convTotal', 'revTotal', 'roasTotal') -contains $mk)) { $on = $false }
+    # 네이버 파일이 모두 총 전환만 담고 있으면 구매완료 칸은 보일 것이 없다 (총 전환수가 '구매완료'로 적히지 않게)
+    if ($totalSelected -and $hasTotalRevenue -and $noPurchaseNames.Count -and -not $purchaseNames.Count -and (@('conversions', 'revenue', 'roas') -contains $mk)) { $on = $false }
     $visibleMetricsObj | Add-Member -NotePropertyName $mk -NotePropertyValue $on
 }
 
@@ -2627,6 +2747,7 @@ $result = [PSCustomObject]@{
         totalUniqueKeywords = $keywordUniqueCount
         shownRows           = $keywordShownCount
         zeroConversionSpend = [int64]$zeroConvSpend
+        zeroConversionSpendTotal = $zeroConvSpendTotal
     }
     hourly           = $hourlyRows
     region           = [PSCustomObject]@{
@@ -2640,6 +2761,7 @@ $result = [PSCustomObject]@{
         byCampaign = $gfaByCampaign
         byProduct  = $gfaByProduct
         productCount = $gfaProductCount
+        productBasis = $gfaProductBasis   # total이면 총 전환이 1건 이상인 상품 (2.054)
         bySegment  = $gfaBySegment
         byDate     = $gfaByDate
     }
@@ -2851,8 +2973,10 @@ if ($TemplatePath) {
         [System.IO.File]::WriteAllText($PendingHtmlPath, $html, $enc)
         [System.IO.File]::WriteAllText("$PendingHtmlPath.txt", $HtmlOutputPath, [System.Text.Encoding]::Unicode)
         Write-Output "EXISTS -> $HtmlOutputPath"
+        foreach ($n in $userNotes) { [Console]::Out.WriteLine("NOTE: $n") }   # 레포디 창이 읽는다. Write-Output은 긴 줄이 나뉠 수 있다
         exit 3
     }
     [System.IO.File]::WriteAllText($HtmlOutputPath, $html, $enc)
     Write-Output "OK -> $HtmlOutputPath"
+    foreach ($n in $userNotes) { [Console]::Out.WriteLine("NOTE: $n") }   # 레포디 창이 읽는다. Write-Output은 긴 줄이 나뉠 수 있다
 }
