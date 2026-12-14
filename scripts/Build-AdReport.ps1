@@ -111,92 +111,16 @@ function Get-GfaCsv {
 }
 
 function Read-XlsxRows {
-    # Excel 없이 xlsx(OOXML zip)를 직접 읽어 2차원 문자열 배열로 반환한다.
+    # Excel 없이 xlsx(OOXML zip)를 직접 읽어 줄마다 글자 배열(string[])로 반환한다.
     # (배포 도구라 사용자 PC에 Excel이 있다고 가정할 수 없음)
+    # 2.057부터 C#(NaverXlsx.ReadRows, 아래에서 정의)으로 흘려 읽는다. 예전 PowerShell XML 방식은 1,256줄에 27초가 걸려,
+    # 지마켓 검색키워드별 리포트(33,720줄 x 24칸)를 넣으면 10분 넘게 '생성 중'에 머물렀다.
     param([string]$Path)
-
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($Path)
-    try {
-        function Get-ZipEntryXml($zip, $entryName) {
-            $entry = $zip.Entries | Where-Object { $_.FullName -eq $entryName }
-            if (-not $entry) { return $null }
-            $sr = New-Object System.IO.StreamReader($entry.Open(), [System.Text.Encoding]::UTF8)
-            try { return [xml]$sr.ReadToEnd() } finally { $sr.Close() }
-        }
-
-        $sharedStrings = New-Object System.Collections.Generic.List[string]   # 줄마다 += 하면 배열을 매번 새로 만들어 느려진다
-        $ssXml = Get-ZipEntryXml $zip "xl/sharedStrings.xml"
-        if ($ssXml) {
-            $ns = New-Object System.Xml.XmlNamespaceManager($ssXml.NameTable)
-            $ns.AddNamespace("a", $ssXml.DocumentElement.NamespaceURI)
-            foreach ($si in $ssXml.SelectNodes("//a:si", $ns)) {
-                $texts = $si.SelectNodes(".//a:t", $ns) | ForEach-Object { $_.InnerText }
-                $sharedStrings.Add(($texts -join ""))
-            }
-        }
-
-        # 첫 번째 워크시트 파일 경로 결정 (workbook.xml.rels 매핑)
-        $wbXml = Get-ZipEntryXml $zip "xl/workbook.xml"
-        $relsXml = Get-ZipEntryXml $zip "xl/_rels/workbook.xml.rels"
-        $sheetEntry = "xl/worksheets/sheet1.xml"
-        if ($wbXml -and $relsXml) {
-            $wbNs = New-Object System.Xml.XmlNamespaceManager($wbXml.NameTable)
-            $wbNs.AddNamespace("a", $wbXml.DocumentElement.NamespaceURI)
-            $wbNs.AddNamespace("r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships")
-            $firstSheet = $wbXml.SelectSingleNode("//a:sheets/a:sheet[1]", $wbNs)
-            if ($firstSheet) {
-                $rid = $firstSheet.GetAttribute("id", "http://schemas.openxmlformats.org/officeDocument/2006/relationships")
-                $relsNs = New-Object System.Xml.XmlNamespaceManager($relsXml.NameTable)
-                $relsNs.AddNamespace("a", $relsXml.DocumentElement.NamespaceURI)
-                $rel = $relsXml.SelectSingleNode("//a:Relationship[@Id='$rid']", $relsNs)
-                if ($rel) { $sheetEntry = "xl/" + $rel.GetAttribute("Target").TrimStart("/") }
-            }
-        }
-
-        $sheetXml = Get-ZipEntryXml $zip $sheetEntry
-        if (-not $sheetXml) { throw "$Path : 워크시트를 읽을 수 없습니다 ($sheetEntry)." }
-
-        $sheetNs = New-Object System.Xml.XmlNamespaceManager($sheetXml.NameTable)
-        $sheetNs.AddNamespace("a", $sheetXml.DocumentElement.NamespaceURI)
-
-        function ColLetterToIndex([string]$ref) {
-            $letters = ($ref -replace '\d', '')
-            $idx = 0
-            foreach ($ch in $letters.ToCharArray()) { $idx = $idx * 26 + ([int][char]$ch - [int][char]'A' + 1) }
-            return $idx - 1
-        }
-
-        $rows = New-Object System.Collections.Generic.List[object]
-        foreach ($rowNode in $sheetXml.SelectNodes("//a:sheetData/a:row", $sheetNs)) {
-            $rowVals = New-Object System.Collections.Generic.List[string]
-            foreach ($c in $rowNode.SelectNodes("a:c", $sheetNs)) {
-                $colIdx = ColLetterToIndex $c.GetAttribute("r")
-                while ($rowVals.Count -le $colIdx) { $rowVals.Add("") }
-                $t = $c.GetAttribute("t")
-                $val = ""
-                if ($t -eq "inlineStr") {
-                    $isNode = $c.SelectSingleNode("a:is", $sheetNs)
-                    if ($isNode) { $val = ($isNode.SelectNodes(".//a:t", $sheetNs) | ForEach-Object { $_.InnerText }) -join "" }
-                } else {
-                    $vNode = $c.SelectSingleNode("a:v", $sheetNs)
-                    if ($vNode) {
-                        if ($t -eq "s") { $val = $sharedStrings[[int]$vNode.InnerText] }
-                        else { $val = $vNode.InnerText }
-                    }
-                }
-                $rowVals[$colIdx] = $val
-            }
-            $rows.Add(@($rowVals))
-        }
-        return $rows
-    } finally {
-        $zip.Dispose()
-    }
+    return , [NaverXlsx]::ReadRows($Path)
 }
 
 function Get-GmarketXlsx {
-    # 지마켓 상품별/키워드별 리포트 xlsx를 읽어 헤더 기준 PSCustomObject 행 목록으로 변환한다.
+    # 지마켓 상품별/키워드별 리포트 xlsx를 읽어 헤더 기준 행 목록(해시테이블)으로 변환한다.
     # 메타 정보(기간/리포트종류)는 라벨로 찾고, 실제 헤더 행은 '노출 수' 컬럼이 있는 행으로 판별한다
     # (지마켓 리포트는 상단에 빈 줄이 섞여 있어 고정 행 번호로 찾을 수 없음).
     param([string]$Path)
@@ -215,24 +139,12 @@ function Get-GmarketXlsx {
     }
     if ($headerRowIdx -lt 0) { throw "$Path : 헤더 행('노출 수' 컬럼)을 찾을 수 없습니다." }
 
-    $headers = $rows[$headerRowIdx]
-    $dataRows = New-Object System.Collections.Generic.List[object]   # 줄마다 += 하면 배열을 매번 새로 만들어 줄이 많을 때 느려진다
-    for ($i = $headerRowIdx + 1; $i -lt $rows.Count; $i++) {
-        $r = $rows[$i]
-        if (-not $r -or $r.Count -eq 0) { continue }
-        $obj = [ordered]@{}
-        for ($c = 0; $c -lt $headers.Count; $c++) {
-            $key = $headers[$c]
-            if (-not $key) { continue }
-            $obj[$key] = if ($c -lt $r.Count) { $r[$c] } else { '' }
-        }
-        $dataRows.Add([PSCustomObject]$obj)
-    }
+    $dataRows = [NaverXlsx]::ToRecords($rows, $headerRowIdx)   # 줄마다 '컬럼명 → 값' 해시테이블. $r.'노출 수'처럼 읽는다
 
     [PSCustomObject]@{
         Period     = $period
         ReportType = $reportType
-        Rows       = $dataRows.ToArray()
+        Rows       = $dataRows
     }
 }
 
@@ -255,22 +167,11 @@ function Get-AuctionXlsx {
     elseif ($headers -contains '날짜' -and $headers -contains '영역명') { $reportType = '파워클릭_기간별' }   # 날짜마다 한 줄 (2.040)
     if (-not $reportType) { return $null }
 
-    $dataRows = New-Object System.Collections.Generic.List[object]   # 줄마다 += 하면 배열을 매번 새로 만들어 줄이 많을 때 느려진다
-    for ($i = 1; $i -lt $rows.Count; $i++) {
-        $r = $rows[$i]
-        if (-not $r -or $r.Count -eq 0) { continue }
-        $obj = [ordered]@{}
-        for ($c = 0; $c -lt $headers.Count; $c++) {
-            $key = $headers[$c]
-            if (-not $key) { continue }
-            $obj[$key] = if ($c -lt $r.Count) { $r[$c] } else { '' }
-        }
-        $dataRows.Add([PSCustomObject]$obj)
-    }
+    $dataRows = [NaverXlsx]::ToRecords($rows, 0)
 
     [PSCustomObject]@{
         ReportType = $reportType
-        Rows       = $dataRows.ToArray()
+        Rows       = $dataRows
     }
 }
 
@@ -453,6 +354,26 @@ public static class AdFast {
         if (a == null) { a = new Hashtable(); a["imp"] = 0.0; a["clk"] = 0.0; a["cost"] = 0.0; a["conv"] = 0.0; a["rev"] = 0.0; a["ct"] = 0.0; a["rt"] = 0.0; map[key] = a; }
         return a;
     }
+    // 줄(해시테이블)을 keyCols가 같은 것끼리 더한다 (지마켓 키워드 · 노출영역. 2.057). numCols는 노출, 클릭, 비용, 전환, 매출 순서.
+    // 묶음에는 keyCols 값도 글자로 넣어 둔다. total에는 전체 합계를 쌓는다. 날짜 칸이 '합계'인 줄은 뺀다.
+    // 키는 PowerShell @{}와 같게 대소문자를 가리지 않는다.
+    public static Hashtable GroupRows(Hashtable[] rows, string[] keyCols, string[] numCols, Hashtable total) {
+        Hashtable map = new Hashtable(System.StringComparer.CurrentCultureIgnoreCase);
+        string[] keys = new string[keyCols.Length];
+        foreach (Hashtable r in rows) {
+            string d = ((r["날짜"] as string) ?? "").Trim();
+            if (d.StartsWith("합계") || d.StartsWith("총계") || d.StartsWith("전체")) continue;
+            for (int i = 0; i < keyCols.Length; i++) keys[i] = ((r[keyCols[i]] as string) ?? "").Trim();
+            string key = string.Join("\t", keys);
+            bool isNew = !map.ContainsKey(key);
+            Hashtable a = Slot(map, key);
+            if (isNew) for (int i = 0; i < keyCols.Length; i++) a[keyCols[i]] = keys[i];
+            double imp = ToNum(r[numCols[0]]), clk = ToNum(r[numCols[1]]), cost = ToNum(r[numCols[2]]), conv = ToNum(r[numCols[3]]), rev = ToNum(r[numCols[4]]);
+            AddAgg(a, imp, clk, cost, conv, rev);
+            AddAgg(total, imp, clk, cost, conv, rev);
+        }
+        return map;
+    }
     // 캠페인별, 일별, 캠페인별 일별 합계를 한 행씩 쌓는다 (네이버 검색광고, GFA, 구글, 메타 공통).
     public static void AddChannelRow(Hashtable ch, string type, string campaign, string date, double imp, double clk, double cost, double conv, double rev) {
         AddChannelRow(ch, type, campaign, date, imp, clk, cost, conv, rev, double.NaN, double.NaN);
@@ -473,6 +394,7 @@ public static class AdFast {
 # 네이버 보고서가 아니면(1행에 '보고서(YYYY.MM.DD.~YYYY.MM.DD.)'가 없으면) 아무것도 만들지 않고 false를 돌려준다.
 Add-Type -ReferencedAssemblies System.IO.Compression, System.IO.Compression.FileSystem, System.Xml -TypeDefinition @'
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -532,11 +454,32 @@ public static class NaverXlsx {
         if (v.IndexOfAny(new char[] { ',', '"', '\r', '\n' }) < 0) return v;
         return "\"" + v.Replace("\"", "\"\"") + "\"";
     }
-    public static bool ToCsv(string xlsxPath, string csvPath) {
+    // 첫 시트를 줄마다 글자 배열로 읽는다 (지마켓, 옥션 리포트. 2.057)
+    public static List<string[]> ReadRows(string xlsxPath) {
         using (ZipArchive z = ZipFile.OpenRead(xlsxPath)) {
+            List<string[]> rows = SheetRows(z, false);
+            if (rows == null) throw new Exception(xlsxPath + " : 워크시트를 읽을 수 없습니다.");
+            return rows;
+        }
+    }
+    // headerIdx 줄을 컬럼 이름으로 보고, 그 아래 줄을 '컬럼명 -> 값' 해시테이블로 바꾼다. 빈 줄은 뺀다
+    public static Hashtable[] ToRecords(List<string[]> rows, int headerIdx) {
+        string[] h = rows[headerIdx];
+        List<Hashtable> list = new List<Hashtable>();
+        for (int i = headerIdx + 1; i < rows.Count; i++) {
+            string[] r = rows[i];
+            if (r.Length == 0) continue;
+            Hashtable o = new Hashtable(h.Length * 2, StringComparer.OrdinalIgnoreCase);
+            for (int c = 0; c < h.Length; c++) if (!string.IsNullOrEmpty(h[c])) o[h[c]] = c < r.Length ? r[c] : "";
+            list.Add(o);
+        }
+        return list.ToArray();
+    }
+    // naverOnly: 첫 줄이 네이버 보고서 제목이 아니면 더 읽지 않고 null
+    static List<string[]> SheetRows(ZipArchive z, bool naverOnly) {
             List<string> ss = SharedStrings(z);
             ZipArchiveEntry sheet = z.GetEntry(FirstSheet(z));
-            if (sheet == null) return false;
+            if (sheet == null) return null;
             List<string[]> rows = new List<string[]>();
             using (XmlReader r = XmlReader.Create(sheet.Open())) {
                 List<string> cur = null; int col = -1; string type = null; bool inValue = false;
@@ -564,10 +507,15 @@ public static class NaverXlsx {
                         else if (r.LocalName == "row" && cur != null) { rows.Add(cur.ToArray()); cur = null; }
                     }
                     // 첫 줄만 읽고도 네이버 보고서가 아니면 바로 그만둔다
-                    if (rows.Count == 1 && cur == null && !IsNaverTitle(rows[0])) return false;
+                    if (naverOnly && rows.Count == 1 && cur == null && !IsNaverTitle(rows[0])) return null;
                 }
             }
-            if (rows.Count < 2 || !IsNaverTitle(rows[0])) return false;
+            return rows;
+    }
+    public static bool ToCsv(string xlsxPath, string csvPath) {
+        using (ZipArchive z = ZipFile.OpenRead(xlsxPath)) {
+            List<string[]> rows = SheetRows(z, true);
+            if (rows == null || rows.Count < 2 || !IsNaverTitle(rows[0])) return false;
             using (StreamWriter w = new StreamWriter(csvPath, false, new UTF8Encoding(true))) {
                 w.Write("\"" + rows[0][0].Replace("\"", "\"\"") + "\"\r\n");
                 for (int i = 1; i < rows.Count; i++) {
@@ -865,9 +813,11 @@ public static class NaverCsv {
     // ConvertTo-Json에 넘기면 몇 분씩 걸린다. 그래서 여기서 바로 JSON 글자로 쓴다. count[0]에 줄 수를 넣는다.
     // 모양: {"cols":[항목 이름...],"rows":[[값...],...]}. 줄마다 항목 이름을 되풀이하지 않아 파일이 반쯤 작다(30만 줄 약 60MB -> 30MB). 보고서 화면이 줄 개체로 펼친다.
     // names[i]는 metaCols[i]를 담을 보고서 이름(예: '검색어' -> keyword).
-    public static string ShownRowsJson(Hashtable map, string[] metaCols, string[] names, int[] count) {
+    public static string ShownRowsJson(Hashtable map, string[] metaCols, string[] names, int[] count) { return ShownRowsJson(map, metaCols, names, count, false); }
+    // all: 노출, 클릭, 비용이 모두 0인 줄도 싣는다 (지마켓 키워드는 예전부터 전부 실었다)
+    public static string ShownRowsJson(Hashtable map, string[] metaCols, string[] names, int[] count, bool all) {
         List<Hashtable> list = new List<Hashtable>();
-        foreach (Hashtable a in map.Values) if ((double)a["imp"] > 0 || (double)a["clk"] > 0 || (double)a["cost"] > 0) list.Add(a);
+        foreach (Hashtable a in map.Values) if (all || (double)a["imp"] > 0 || (double)a["clk"] > 0 || (double)a["cost"] > 0) list.Add(a);
         list.Sort(delegate(Hashtable x, Hashtable y) {
             int c = ((double)y["cost"]).CompareTo((double)x["cost"]);
             return c != 0 ? c : ((double)y["imp"]).CompareTo((double)x["imp"]);
@@ -1164,6 +1114,8 @@ $gmarketKeyword = $null
 $gmarketCampaign = $null
 $gmarketGroup = $null    # 그룹별 리포트 (2.041)
 $gmarketSeller = $null   # 셀러별 리포트 = 계정 전체 일별 (2.041)
+$gmarketPlacement = $null   # 노출영역별 리포트 (2.057)
+$gmKeywordSkipped = $null   # 키워드별과 검색키워드별을 함께 넣어 표에 못 넣은 쪽 (2.057)
 $auctionGroup = $null
 $gmOldGroup = $null
 $auctionAI = $null
@@ -1182,10 +1134,11 @@ foreach ($xlsx in (Get-ChildItem -LiteralPath $InputDir -Filter "*.xlsx" -File -
     try {
         $parsed = Get-GmarketXlsx -Path $xlsx.FullName
         if ($parsed.ReportType -match '상품') { if (-not $gmarketItem) { $gmarketItem = $parsed }; $matched = $true }
-        elseif ($parsed.ReportType -match '키워드') { if (-not $gmarketKeyword) { $gmarketKeyword = $parsed }; $matched = $true }
+        elseif ($parsed.ReportType -match '키워드') { if (-not $gmarketKeyword) { $gmarketKeyword = $parsed } elseif ($gmarketKeyword.ReportType -ne $parsed.ReportType) { $gmKeywordSkipped = $parsed.ReportType }; $matched = $true }   # '키워드별', '검색키워드별'(2.057)
         elseif ($parsed.ReportType -match '캠페인') { if (-not $gmarketCampaign) { $gmarketCampaign = $parsed }; $matched = $true }   # 캠페인별 리포트 (2.039)
         elseif ($parsed.ReportType -match '그룹') { if (-not $gmarketGroup) { $gmarketGroup = $parsed }; $matched = $true }   # 그룹별 리포트 (2.041)
         elseif ($parsed.ReportType -match '셀러') { if (-not $gmarketSeller) { $gmarketSeller = $parsed }; $matched = $true }   # 셀러별 리포트 (2.041)
+        elseif ($parsed.ReportType -match '노출영역') { if (-not $gmarketPlacement) { $gmarketPlacement = $parsed }; $matched = $true }   # 노출영역별 리포트 (2.057)
     } catch { }
     if ($matched) { continue }
     $aParsed = $null
@@ -1219,7 +1172,8 @@ $hasGmarketKeyword = [bool]$gmarketKeyword
 $hasGmarketCampaign = [bool]$gmarketCampaign
 $hasGmarketGroup = [bool]$gmarketGroup
 $hasGmarketSeller = [bool]$gmarketSeller
-$gmNewAvailable = ($hasGmarketItem -or $hasGmarketKeyword -or $hasGmarketCampaign -or $hasGmarketGroup -or $hasGmarketSeller)
+$hasGmarketPlacement = [bool]$gmarketPlacement
+$gmNewAvailable = ($hasGmarketItem -or $hasGmarketKeyword -or $hasGmarketCampaign -or $hasGmarketGroup -or $hasGmarketSeller -or $hasGmarketPlacement)
 $gmOldAvailable = [bool]($gmOldAI -or $gmOldGoods -or $gmOldKeyword -or $gmOldPC -or $gmOldAIDaily -or $gmOldGroup)
 $gmarketAvailable = ($gmNewAvailable -or $gmOldAvailable)
 
@@ -1289,7 +1243,7 @@ foreach ($csv in (Get-ChildItem -LiteralPath $InputDir -Filter "*.csv" -File -Er
 $ohouseAvailable = ($ohKeywordFiles.Count -gt 0) -or ($ohProductFiles.Count -gt 0) -or ($ohProductTotalFiles.Count -gt 0) -or ($ohCategoryFiles.Count -gt 0) -or [bool]$ohCampaignDailyFile -or [bool]$ohCampaignFile -or [bool]$ohDailyFile
 
 if (-not ($hasPlacement -or $hasKeyword -or $hasHourly -or $hasRegion -or $gfaAvailable -or $hasDow -or $gmarketAvailable -or $auctionAvailable -or $elevenstAvailable -or $googleAvailable -or $metaAvailable -or $ohouseAvailable)) {
-    throw "'$sourceInputDir' 폴더에서 인식 가능한 리포트 파일을 하나도 찾지 못했습니다 (네이버: 지면별/캠페인별/검색어/시간대별/지역/GFA/요일_일자_기기별, 지마켓: 캠페인별/상품별/키워드별, 옥션: AI매출업 상품별/일별, 파워클릭 상품별/키워드별/기간별, 11번가: 광고상품별 일별, 구글, 메타, 오늘의집: 캠페인/상품/카테고리/검색어)."
+    throw "'$sourceInputDir' 폴더에서 인식 가능한 리포트 파일을 하나도 찾지 못했습니다 (네이버: 지면별/캠페인별/검색어/시간대별/지역/GFA/요일_일자_기기별, 지마켓: 캠페인별/그룹별/상품별/키워드별/검색키워드별/노출영역별/셀러별, 옥션: AI매출업 상품별/일별, 파워클릭 상품별/키워드별/기간별, 11번가: 광고상품별 일별, 구글, 메타, 오늘의집: 캠페인/상품/카테고리/검색어)."
 }
 
 # ---------- 지면별 ----------
@@ -1706,7 +1660,6 @@ if ($hasDow) {
 $gmOverview = $null
 $gmByCampaignType = @()
 $gmByProduct = @()
-$gmTopKeywordsByCost = @()
 $gmKeywordUniqueCount = 0
 $gmZeroConvSpend = 0
 $gmPeriod = $null
@@ -1714,17 +1667,47 @@ $gmByCampaign = @()
 $gmByGroup = @()
 $gmSellerChannel = $null   # 셀러별 리포트 일별 (아래에서 ConvertTo-ChannelData로 바꿈)
 $gmOverviewSource = $null
+$gmByPlacement = @()
+$gmKeywordRowsJson = $null   # 키워드 표 줄(JSON 글자). 보고서 HTML의 report-rows 칸에 넣는다 (검색키워드별은 일주일에 1만 5천 개가 넘는다)
+$gmKeywordSource = $null     # keyword = 키워드별, query = 검색키워드별
 
 if ($gmNewAvailable) {
-    $gmPeriod = @($gmarketCampaign, $gmarketGroup, $gmarketSeller, $gmarketItem, $gmarketKeyword | Where-Object { $_ -and $_.Period } | ForEach-Object { $_.Period })[0]
+    $gmPeriod = @($gmarketCampaign, $gmarketGroup, $gmarketSeller, $gmarketItem, $gmarketPlacement, $gmarketKeyword | Where-Object { $_ -and $_.Period } | ForEach-Object { $_.Period })[0]
 
     # 캠페인별 리포트 (2.039, 사용자: "신 지마켓 광고센터에서 캠페인별 합계 데이터도 인식"). 보기 방식이 '합계'면 캠페인마다 한 줄,
     # '날짜별'이면 캠페인 × 날짜 줄이라 캠페인유형 + 캠페인명으로 묶는다. 캠페인 단위가 광고비 전체라서,
     # 이 파일이 있으면 요약 합계 · 캠페인 유형 비교는 이 파일로 만든다(상품별 리포트와 같은 광고비를 두 번 더하지 않게).
     # 그룹별 리포트(2.041)도 캠페인타입 · 캠페인명 컬럼이 같고 광고비 전체를 담아서, 캠페인별이 없으면 그룹별로 캠페인별 합계를 만든다.
-    $gcSrc = if ($hasGmarketCampaign) { $gmarketCampaign } elseif ($hasGmarketGroup) { $gmarketGroup } else { $null }
+    # 노출영역별 리포트(2.057)는 캠페인 x 그룹 x 상품 x 노출영역(검색영역, 추천영역)마다 한 줄이고 광고비 전체를 담는다.
+    # 영역을 합쳐 상품마다 한 줄로 만들면 상품별 리포트와 같은 모양이라, 따로 받은 리포트가 없는 자리(합계, 캠페인별, 그룹별, 상품별)를 이것으로 채운다.
+    # 검색키워드별 리포트에는 검색영역만 있어서(2026-12 파일에서 검색영역 합계와 같음) 그것만으로 합계를 내면 추천영역 광고비가 빠진다.
+    $gmNumCols = [string[]]@('노출 수', '클릭 수', '광고 비용', '판매자 전환 수', '판매자 전환 금액')
+    $gmPlacementItems = $null
+    if ($hasGmarketPlacement) {
+        $gpTotal = New-Agg
+        $gpAreas = [AdFast]::GroupRows($gmarketPlacement.Rows, [string[]]@('노출영역'), $gmNumCols, $gpTotal)
+        $gmByPlacement = @(foreach ($a in $gpAreas.Values) {
+            $m = Metrics-FromAgg $a
+            [PSCustomObject]@{
+                type        = $a['노출영역']
+                impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
+                cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
+                revenue     = $m.revenue; roas = $m.roas
+            }
+        })
+        $gmByPlacement = @($gmByPlacement | Sort-Object -Property cost -Descending)
+        $gpItems = [AdFast]::GroupRows($gmarketPlacement.Rows, [string[]]@('캠페인타입', '캠페인명', '그룹명', '상품번호', '상품명'), $gmNumCols, (New-Agg))
+        $gmPlacementItems = [PSCustomObject]@{ Rows = @(foreach ($a in $gpItems.Values) {
+            @{ '캠페인타입' = $a['캠페인타입']; '캠페인명' = $a['캠페인명']; '그룹명' = $a['그룹명']; '상품명' = $a['상품명']
+               '노출 수' = $a.imp; '클릭 수' = $a.clk; '광고 비용' = $a.cost; '판매자 전환 수' = $a.conv; '판매자 전환 금액' = $a.rev }
+        }) }
+    }
+    $gmGroupSrc = if ($hasGmarketGroup) { $gmarketGroup } else { $gmPlacementItems }
+    $gmItemSrc = if ($hasGmarketItem) { $gmarketItem } else { $gmPlacementItems }
+
+    $gcSrc = if ($hasGmarketCampaign) { $gmarketCampaign } elseif ($hasGmarketGroup) { $gmarketGroup } elseif (-not $hasGmarketItem) { $gmPlacementItems } else { $null }
     if ($gcSrc) {
-        $gmOverviewSource = $(if ($hasGmarketCampaign) { 'campaign' } else { 'group' })
+        $gmOverviewSource = $(if ($hasGmarketCampaign) { 'campaign' } elseif ($hasGmarketGroup) { 'group' } else { 'placement' })
         $gcAgg = [ordered]@{}
         $gcTypeAgg = @{}
         $gcTotalAgg = New-Agg
@@ -1766,9 +1749,9 @@ if ($gmNewAvailable) {
     }
 
     # 그룹별 리포트 (2.041, 사용자: 받은 파일을 HTML 보고서에). 캠페인 × 그룹마다 한 줄. '날짜별'로 받으면 그룹 × 날짜 줄이라 묶는다.
-    if ($hasGmarketGroup) {
+    if ($gmGroupSrc) {
         $ggAgg = [ordered]@{}
-        foreach ($r in $gmarketGroup.Rows) {
+        foreach ($r in $gmGroupSrc.Rows) {
             $ct = "$($r.'캠페인타입')".Trim(); $cn = "$($r.'캠페인명')".Trim(); $gn = "$($r.'그룹명')".Trim()
             if (-not $cn -and -not $gn) { continue }
             if ("$($r.'날짜')" -match '^\s*(합계|총계|전체)') { continue }
@@ -1809,11 +1792,11 @@ if ($gmNewAvailable) {
         if (-not $gmOverview -and -not $hasGmarketItem) { $gmOverview = Metrics-FromAgg $gsTotal; $gmOverviewSource = 'seller' }
     }
 
-    if ($hasGmarketItem) {
+    if ($gmItemSrc) {
         $gmCampaignTypeAgg = @{}
         $gmTotalAgg = New-Agg
         $gmList = New-Object System.Collections.Generic.List[object]
-        foreach ($r in $gmarketItem.Rows) {
+        foreach ($r in $gmItemSrc.Rows) {
             $imp = ToNum $r.'노출 수'; $clk = ToNum $r.'클릭 수'; $cost = ToNum $r.'광고 비용'
             # '판매자 전환 수/금액'을 매출·전환 기준으로 쓴다 (지마켓 자체 '광고수익률' 컬럼과 동일한 계산식).
             $conv = ToNum $r.'판매자 전환 수'; $rev = ToNum $r.'판매자 전환 금액'
@@ -1852,33 +1835,22 @@ if ($gmNewAvailable) {
     }
 
     if ($hasGmarketKeyword) {
-        $gmKwAgg = @{}
-        foreach ($r in $gmarketKeyword.Rows) {
-            $k = $r.'키워드'
-            $imp = ToNum $r.'노출 수'; $clk = ToNum $r.'클릭 수'; $cost = ToNum $r.'광고 비용'
-            $conv = ToNum $r.'판매자 전환 수'; $rev = ToNum $r.'판매자 전환 금액'
-            if (-not $gmKwAgg.ContainsKey($k)) { $gmKwAgg[$k] = New-Agg }
-            Add-Agg -Agg $gmKwAgg[$k] -Imp $imp -Clk $clk -Cost $cost -Conv $conv -Rev $rev
-        }
-        $gmAllKeywords = @(foreach ($k in $gmKwAgg.Keys) {
-            $m = Metrics-FromAgg $gmKwAgg[$k]
-            [PSCustomObject]@{
-                keyword     = $k
-                impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
-                cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
-                revenue     = $m.revenue; roas = $m.roas
-            }
-        })
-        # 2.041부터 키워드 전체를 싣는다(예전에는 비용 상위 30개). 이름은 예전 보고서와 같게 topKeywordsByCost 그대로
-        $gmTopKeywordsByCost = @($gmAllKeywords | Sort-Object -Property cost, impressions -Descending)
-        $gmZeroConvSpend = ($gmAllKeywords | Where-Object { $_.conversions -eq 0 } | Measure-Object -Property cost -Sum).Sum
-        if (-not $gmZeroConvSpend) { $gmZeroConvSpend = 0 }
-        $gmKeywordUniqueCount = $gmKwAgg.Keys.Count
+        # 검색키워드별 리포트(2.057)는 키워드 컬럼 이름이 '검색키워드'다. 실제로 검색된 말이라 키워드별 리포트보다 훨씬 많다.
+        # 줄이 수만 개라 묶기도 줄 만들기도 C#으로 한다 (네이버 검색어 표와 같은 방식)
+        $gmKeywordSource = $(if ($gmarketKeyword.ReportType -match '검색키워드') { 'query' } else { 'keyword' })
+        $gmKwCol = $(if ($gmKeywordSource -eq 'query') { '검색키워드' } else { '키워드' })
+        $gmKwTotal = New-Agg
+        $gmKwAgg = [AdFast]::GroupRows($gmarketKeyword.Rows, [string[]]@($gmKwCol), $gmNumCols, $gmKwTotal)
+        foreach ($a in $gmKwAgg.Values) { if ($a['conv'] -eq 0) { $gmZeroConvSpend += $a['cost'] } }
+        # 2.041부터 키워드 전체를 싣는다(예전에는 비용 상위 30개). 2.057부터 줄은 report-rows 칸에 있고 화면이 topKeywordsByCost에 채운다
+        $gmKwCount = New-Object int[] 1
+        $gmKeywordRowsJson = [NaverCsv]::ShownRowsJson($gmKwAgg, [string[]]@($gmKwCol), [string[]]@('keyword'), $gmKwCount, $true)
+        $gmKeywordUniqueCount = $gmKwCount[0]
 
         if (-not $gmOverview) {
-            # 상품별 파일이 없으면 키워드별 합계로 개요를 대신 계산한다.
-            $gmOverviewSource = 'keyword'
-            $gmOverview = New-Metrics -Impressions ($gmAllKeywords | Measure-Object -Property impressions -Sum).Sum -Clicks ($gmAllKeywords | Measure-Object -Property clicks -Sum).Sum -Cost ($gmAllKeywords | Measure-Object -Property cost -Sum).Sum -Conversions ($gmAllKeywords | Measure-Object -Property conversions -Sum).Sum -Revenue ($gmAllKeywords | Measure-Object -Property revenue -Sum).Sum
+            # 다른 리포트가 없으면 키워드별 합계로 개요를 대신 계산한다.
+            $gmOverviewSource = $gmKeywordSource
+            $gmOverview = Metrics-FromAgg $gmKwTotal
         }
     }
 }
@@ -2676,6 +2648,7 @@ if ($gfaAvailable) { if ($gfa.NoPurchase) { $noPurchaseNames += 'GFA' } else { $
 
 # 총 전환을 골랐는데 파일에 그 항목이 없으면 레포디 창에 알려 준다 (보고서는 광고주도 보므로 화면 위에는 적지 않는다)
 $userNotes = @()
+if ($gmKeywordSkipped) { $userNotes += "지마켓 키워드별 리포트와 검색키워드별 리포트는 한 번에 하나만 쓸 수 있어 '$gmKeywordSkipped'는 보고서에 넣지 않았습니다." }
 if ($totalSelected -and -not $leadMode) {
     $lack = @()
     if ($saOverviewForTotal -and ($null -eq $saOverviewForTotal.convTotal -or $null -eq $saOverviewForTotal.revTotal)) { $lack += '검색광고' }
@@ -2779,11 +2752,13 @@ $result = [PSCustomObject]@{
         overview          = $gmOverview
         byCampaignType    = $gmByCampaignType
         byCampaign        = $gmByCampaign      # 신 광고센터 캠페인별 리포트 (2.039)
-        overviewSource    = $gmOverviewSource   # campaign / group / item / seller / keyword (group, seller는 2.041)
+        overviewSource    = $gmOverviewSource   # campaign / group / item / placement / seller / keyword / query (group, seller는 2.041, placement, query는 2.057)
         byGroup           = $gmByGroup         # 신 광고센터 그룹별 리포트 (2.041)
         daily             = $gmDaily           # 신 광고센터 셀러별 리포트 일별 (2.041)
         byProduct         = $gmByProduct
-        topKeywordsByCost = $gmTopKeywordsByCost
+        byPlacement       = $gmByPlacement     # 신 광고센터 노출영역별 리포트 (2.057)
+        topKeywordsByCost = @()                # 줄은 report-rows 칸(gmTopKeywordsByCost)에서 채운다 (2.057)
+        keywordSource     = $gmKeywordSource
         keywordStats      = [PSCustomObject]@{
             totalUniqueKeywords = $gmKeywordUniqueCount
             zeroConversionSpend = [int64]$gmZeroConvSpend
@@ -2861,6 +2836,7 @@ if ($outDir -and -not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Dir
 if (-not $TemplatePath) {
     $jsonOnly = $result | ConvertTo-Json -Depth 10 -Compress
     if ($keywordRowsJson) { $jsonOnly = $jsonOnly.Substring(0, $jsonOnly.Length - 1) + ',"keywordRows":' + $keywordRowsJson + '}' }   # {"cols":[...],"rows":[[...]]} 모양 (ShownRowsJson)
+    if ($gmKeywordRowsJson) { $jsonOnly = $jsonOnly.Substring(0, $jsonOnly.Length - 1) + ',"gmKeywordRows":' + $gmKeywordRowsJson + '}' }
     [System.IO.File]::WriteAllText($OutputPath, $jsonOnly, (New-Object System.Text.UTF8Encoding($true)))
     Write-Output "OK -> $OutputPath"
 }
@@ -2963,7 +2939,7 @@ if ($TemplatePath) {
     $template = Get-Content -LiteralPath $TemplatePath -Raw -Encoding UTF8
     $html = $template.Replace('__REPORT_TITLE__', $reportTitle).Replace('__REPORT_DATA_JSON__', $jsonForHtml).Replace('__LOGO_DATA_URI__', $logoDataUri)
     # 검색어 · 키워드 표 줄은 따로 둔 칸에 (수십만 줄이어도 report-data는 작게). 검색어에 '__LOGO_DATA_URI__' 같은 글자가 있어도 바뀌지 않게 맨 마지막에 넣는다
-    $rowsJson = '{"topKeywordsByCost":' + $(if ($keywordRowsJson) { $keywordRowsJson } else { '[]' }) + ',"keywordTable2Rows":' + $(if ($keyword2RowsJson) { $keyword2RowsJson } else { 'null' }) + '}'
+    $rowsJson = '{"topKeywordsByCost":' + $(if ($keywordRowsJson) { $keywordRowsJson } else { '[]' }) + ',"keywordTable2Rows":' + $(if ($keyword2RowsJson) { $keyword2RowsJson } else { 'null' }) + ',"gmTopKeywordsByCost":' + $(if ($gmKeywordRowsJson) { $gmKeywordRowsJson } else { 'null' }) + '}'
     $html = $html.Replace('__REPORT_ROWS_JSON__', $rowsJson)
 
     $enc = New-Object System.Text.UTF8Encoding($true)

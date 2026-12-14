@@ -590,6 +590,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     <nav class="jump" id="gm-jump" hidden>
       <a href="#gm-summary">요약</a>
       <a href="#gm-compare" id="gm-nav-compare">캠페인 유형 비교</a>
+      <a href="#gm-placement" id="gm-nav-placement" hidden>노출영역 비교</a>
       <a href="#gm-daily" id="gm-nav-daily" hidden>일별 성과</a>
       <a href="#gm-campaign" id="gm-nav-campaign" hidden>캠페인별 성과</a>
       <a href="#gm-group" id="gm-nav-group" hidden>그룹별 성과</a>
@@ -943,6 +944,13 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
       <h2>캠페인 유형 비교</h2>
       <div class="section-sub" id="gm-compare-sub">같은 기간 성과 비교</div>
       <div class="compare-grid" id="gm-compare-grid"></div>
+    </section>
+
+    <!-- 신 광고센터 노출영역별 리포트 (2.057) -->
+    <section id="gm-placement" hidden>
+      <h2>노출영역 비교 <span class="badge info gm-center-badge" hidden>신 광고센터</span></h2>
+      <div class="section-sub" id="gm-placement-sub"></div>
+      <div class="compare-grid" id="gm-placement-grid"></div>
     </section>
 
     <!-- 신 광고센터 셀러별 리포트 = 계정 전체 일별 (2.041) -->
@@ -1419,6 +1427,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     };
     if (R.topKeywordsByCost) DATA.topKeywordsByCost = expand(R.topKeywordsByCost);
     if (DATA.keywordTable2 && R.keywordTable2Rows) DATA.keywordTable2.rows = expand(R.keywordTable2Rows);
+    if (DATA.gmarket && R.gmTopKeywordsByCost) DATA.gmarket.topKeywordsByCost = expand(R.gmTopKeywordsByCost);   // 지마켓 키워드 (2.057)
   })();
   let BASE = JSON.parse(DATA_TEXT);   // 파일에 들어 있는 그대로의 데이터 (화면용 DATA는 아래에서 광고비 입력 등으로 바뀐다)
 
@@ -2877,7 +2886,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     renderKpis('gm-kpi-grid', overviewKpis(GM.overview, { cost: '광고비용' }));
     // 합계를 만든 리포트 (2.039부터 overviewSource. 캠페인별 > 상품별 > 키워드별 순으로 하나만 씀, 2.038 이하는 상품별로 봄)
     // 2.041부터 그룹별(group), 셀러별(seller)도. 캠페인별 > 그룹별 > 상품별 > 셀러별 > 키워드별
-    const srcName = { campaign: '캠페인별', group: '그룹별', item: '상품별', seller: '셀러별', keyword: '키워드별' }[GM.overviewSource] || '상품별';
+    const srcName = { campaign: '캠페인별', group: '그룹별', item: '상품별', placement: '노출영역별', seller: '셀러별', keyword: '키워드별', query: '검색키워드별(검색영역만)' }[GM.overviewSource] || '상품별';
     const sumLabel = GL ? (hasNew ? '신 광고센터 + 구 광고센터(옥션 광고센터에서 받은 지마켓) 합계' : '구 광고센터(옥션 광고센터에서 받은 지마켓) ' + ((GL.byAdType || []).map(t => t.type).join(', ') || 'AI매출업, 파워클릭') + ' 합계') : '해당 기간 ' + srcName + ' 리포트 합계';
     const sumPeriod = GM.period || (GL ? DATA.period : null);
     if (sumPeriod || GL) $('gm-summary-sub').textContent = sumLabel + (sumPeriod ? ', ' + formatPeriodWithDays(sumPeriod) : '');
@@ -2925,6 +2934,12 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     } else {
       hideSection('gm-nav-compare', 'gm-compare');
     }
+    const areas = GM.byPlacement || [];   // 노출영역별 리포트 (2.057)
+    if (areas.length){
+      $('gm-placement').hidden = false; $('gm-nav-placement').hidden = false;
+      $('gm-placement-sub').textContent = '광고가 나온 자리별 성과' + (areas.length > 1 ? '. 칸마다 가장 좋은 값은 초록 바탕으로 표시했습니다.' : '');
+      renderCompareCards('gm-placement-grid', areas, r => r.type, cycleColor, { cost: '광고비용' });
+    }
     if (GM.daily && renderDailyBlock($('gm-daily-body'), 'gm-day', [GM.daily], '캠페인')){   // 셀러별 리포트 (2.041)
       $('gm-daily').hidden = false; $('gm-nav-daily').hidden = false;
       // 요약 합계를 다른 리포트로 냈고 일별 합과 실제로 다를 때만 알린다(같은 기간이면 보통 같다)
@@ -2965,6 +2980,7 @@ body.head-hidden .sticky-head{height:0;padding:0 64px 0 24px;border-bottom:none;
     }
     if (GM.topKeywordsByCost && GM.topKeywordsByCost.length){
       $('gm-kw-total').textContent = NUM_FMT.format(GM.keywordStats.totalUniqueKeywords);
+      if (GM.keywordSource === 'query') $('gm-kw-sub').append('. 검색영역에서 실제로 검색된 키워드이며 추천영역 광고비는 들어 있지 않습니다');   // 검색키워드별 리포트 (2.057)
       createTable('gm-keyword-table', GM.topKeywordsByCost);
     } else {
       hideSection('gm-nav-keywords', 'gm-keywords');
