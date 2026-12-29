@@ -2243,23 +2243,47 @@ if ($googleAvailable) {
 $metaChannel = $null
 $metaPeriod = $null
 $metaConvAgg = @{}
+$metaBySegment = @(); $metaAgeCol = $null; $metaGenderCol = $null
 if ($metaAvailable) {
     Assert-Currency -Currency $metaReport.Currency -MediaName '메타'
     # 결과가 없는 날은 '결과 유형'이 비어 있어서, 캠페인의 결과 유형을 먼저 모아 둔다.
     $metaTypeOf = @{}
     foreach ($r in $metaReport.Rows) { if ($r.'결과 유형') { $metaTypeOf[$r.'캠페인 이름'] = $r.'결과 유형' } }
     $metaChannel = New-Channel
+    # 연령, 성별로 나눠 받은 파일이면 그 구간별로도 모은다 (2.060). 한쪽만 있어도 되고, 둘 다 없으면 화면에서 그 부분을 숨긴다
+    $metaNames = @($metaReport.Rows[0].PSObject.Properties.Name)
+    $metaAgeCol = @('연령', '나이' | Where-Object { $metaNames -contains $_ })[0]
+    $metaGenderCol = @('성별', '성' | Where-Object { $metaNames -contains $_ })[0]
+    $metaSegAgg = @{}
     foreach ($r in $metaReport.Rows) {
         $name = $r.'캠페인 이름'
         $type = [string]$metaTypeOf[$name]
         $d = if ($r.'일') { ($r.'일' -replace '-', '.') + '.' } else { '' }
         $conv = ToNum $r.'결과'
         [AdFast]::AddChannelRow($metaChannel, $type, $name, $d, (ToNum $r.'노출'), (ToNum $r.($metaReport.ClickColumn)), (ToNum $r.($metaReport.CostColumn)), $conv, 0)
+        if ($metaAgeCol -or $metaGenderCol) {
+            $age = if ($metaAgeCol) { "$($r.$metaAgeCol)".Trim() } else { '' }
+            $gender = if ($metaGenderCol) { "$($r.$metaGenderCol)".Trim() } else { '' }
+            $sk = "$age`t$gender"
+            if (-not $metaSegAgg.ContainsKey($sk)) { $metaSegAgg[$sk] = New-Agg }
+            Add-Agg -Agg $metaSegAgg[$sk] -Imp (ToNum $r.'노출') -Clk (ToNum $r.($metaReport.ClickColumn)) -Cost (ToNum $r.($metaReport.CostColumn)) -Conv $conv -Rev 0
+        }
         if ($conv -gt 0) {
             $k = "$($r.'결과 유형')`t$type`t$name`t$d"
             $metaConvAgg[$k] = [double]$metaConvAgg[$k] + $conv
         }
     }
+    $metaBySegment = @(foreach ($sk in $metaSegAgg.Keys) {
+        $p = $sk.Split("`t")
+        $m = Metrics-FromChannelAgg $metaSegAgg[$sk] $metaReport.Currency
+        [PSCustomObject]@{
+            age = $p[0]; gender = $p[1]; currency = $metaReport.Currency
+            impressions = $m.impressions; clicks = $m.clicks; ctr = $m.ctr
+            cost        = $m.cost; cpc = $m.cpc; conversions = $m.conversions
+            revenue     = $m.revenue; roas = $m.roas
+        }
+    })
+    $metaBySegment = @($metaBySegment | Sort-Object -Property cost -Descending)
     $days = @($metaChannel.day.Keys | Sort-Object)
     if ($days.Count -gt 0) { $metaPeriod = "$($days[0])~$($days[-1])" }
 }
@@ -2632,6 +2656,7 @@ if ($googleAvailable) { $channels += ConvertTo-ChannelData -Key 'google' -Name '
 if ($metaAvailable) { $channels += ConvertTo-ChannelData -Key 'meta' -Name '메타' -Period $metaPeriod -Currency $metaReport.Currency -Overview (Metrics-FromChannelAgg $metaChannel.total $metaReport.Currency) -Channel $metaChannel -ConvAgg $metaConvAgg }
 # 보고서 '참고 사항'에 클릭 기준을 적는 데 쓴다 (2.059)
 if ($metaAvailable) { $channels[-1] | Add-Member -NotePropertyName clickBasis -NotePropertyValue $(if ($metaReport.HasClicks) { $metaReport.ClickColumn } else { '없음' }) }
+if ($metaAvailable) { $channels[-1] | Add-Member -NotePropertyName bySegment -NotePropertyValue $metaBySegment }
 
 # 매출 데이터가 없고 전환만 있으면 문의, 신청을 전환으로 받는 광고주로 본다.
 # 이때는 쓸 수 없는 전환매출액, ROAS 대신 전환율(CVR), 전환당 비용(CPA)을 보여준다.
