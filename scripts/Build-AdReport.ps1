@@ -271,10 +271,13 @@ function Get-MetaCsv {
     $currency = $matches[1]
     $rows = @(Import-Csv -LiteralPath $File.FullName -Encoding UTF8)
     if (-not $rows.Count) { return $null }
+    $names = @($rows[0].PSObject.Properties.Name)
     [PSCustomObject]@{
         Currency    = $currency
         CostColumn  = "지출 금액 ($currency)"
-        ClickColumn = if ($rows[0].PSObject.Properties.Name -contains '클릭(전체)') { '클릭(전체)' } else { '링크 클릭' }
+        # 클릭(전체)에는 좋아요, 댓글, 프로필 누르기까지 들어 있어 링크 클릭을 먼저 쓴다 (2.059, 사용자 결정. 2.058까지는 클릭(전체)가 먼저였다)
+        ClickColumn = if ($names -contains '링크 클릭') { '링크 클릭' } else { '클릭(전체)' }
+        HasClicks   = ($names -contains '클릭(전체)') -or ($names -contains '링크 클릭')   # 클릭 항목 없이 받은 파일이 있다 (2.058)
         Rows        = $rows
     }
 }
@@ -2627,6 +2630,8 @@ if ($saOverviewForTotal) { $channels += ConvertTo-ChannelData -Key 'naver' -Name
 if ($gfaAvailable) { $channels += ConvertTo-ChannelData -Key 'gfa' -Name '네이버 GFA' -Period $gfaPeriod -Overview $gfaOverview -Channel $gfaChannel }
 if ($googleAvailable) { $channels += ConvertTo-ChannelData -Key 'google' -Name '구글' -Period $googlePeriod -Currency $googleCurrency -Overview (Metrics-FromChannelAgg $googleChannel.total $googleCurrency) -Channel $googleChannel }
 if ($metaAvailable) { $channels += ConvertTo-ChannelData -Key 'meta' -Name '메타' -Period $metaPeriod -Currency $metaReport.Currency -Overview (Metrics-FromChannelAgg $metaChannel.total $metaReport.Currency) -Channel $metaChannel -ConvAgg $metaConvAgg }
+# 보고서 '참고 사항'에 클릭 기준을 적는 데 쓴다 (2.059)
+if ($metaAvailable) { $channels[-1] | Add-Member -NotePropertyName clickBasis -NotePropertyValue $(if ($metaReport.HasClicks) { $metaReport.ClickColumn } else { '없음' }) }
 
 # 매출 데이터가 없고 전환만 있으면 문의, 신청을 전환으로 받는 광고주로 본다.
 # 이때는 쓸 수 없는 전환매출액, ROAS 대신 전환율(CVR), 전환당 비용(CPA)을 보여준다.
@@ -2663,6 +2668,17 @@ if ($totalSelected -and -not $leadMode) {
     if ($noPurchaseNames.Count -and $purchaseNames.Count) { $userNotes += "$($noPurchaseNames -join ', ') 파일에는 '구매완료' 항목이 없어, 그 부분의 구매완료 전환수에 총 전환수가 들어갔습니다." }
 }
 
+# 메타를 클릭 항목 없이 받으면 클릭수를 알 수 없다. 0으로 보이면 클릭이 없었던 것처럼 읽히므로, 메타만 있는 보고서에서는 클릭으로 계산하는 항목을 끈다 (2.058).
+# 다른 매체가 함께 있으면 그 매체의 클릭은 보여야 해서 끄지 않고 알리기만 한다.
+$hideClickMetrics = $false
+if ($metaAvailable -and -not $metaReport.HasClicks) {
+    $hideClickMetrics = ($channels.Count -eq 1) -and -not ($gmarketAvailable -or $auctionAvailable -or $elevenstAvailable -or $ohouseAvailable)
+    if ($hideClickMetrics) { $userNotes += "메타 파일에 클릭 항목이 없어 클릭수, 클릭률, 평균 CPC, 전환율은 보고서에서 뺐습니다. 넣으려면 메타에서 '링크 클릭' 열을 추가해 다시 받아 주세요." }
+    else { $userNotes += "메타 파일에 클릭 항목이 없어 메타의 클릭수가 0으로 나오고, 통합 화면의 클릭 합계에도 메타가 빠집니다. 메타에서 '링크 클릭' 열을 추가해 다시 받아 주세요." }
+}
+
+if ($metaAvailable -and $metaReport.HasClicks -and $metaReport.ClickColumn -ne '링크 클릭') { $userNotes += "메타 파일에 '링크 클릭' 열이 없어 '클릭(전체)'로 만들었습니다. 좋아요, 댓글 같은 클릭까지 들어 있어 클릭수가 더 많게 나옵니다." }
+
 $allMetricKeys = @('impressions','clicks','ctr','cpc','cost','conversions','cvr','cpa','revenue','roas','convTotal','revTotal','roasTotal')
 $selectedMetricKeys = @($VisibleMetrics -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 $visibleMetricsObj = [PSCustomObject]@{}
@@ -2675,6 +2691,7 @@ foreach ($mk in $allMetricKeys) {
     if ($leadMode -and (@('revenue', 'roas', 'convTotal', 'revTotal', 'roasTotal') -contains $mk)) { $on = $false }
     # 네이버 파일이 모두 총 전환만 담고 있으면 구매완료 칸은 보일 것이 없다 (총 전환수가 '구매완료'로 적히지 않게)
     if ($totalSelected -and $hasTotalRevenue -and $noPurchaseNames.Count -and -not $purchaseNames.Count -and (@('conversions', 'revenue', 'roas') -contains $mk)) { $on = $false }
+    if ($hideClickMetrics -and (@('clicks', 'ctr', 'cpc', 'cvr') -contains $mk)) { $on = $false }
     $visibleMetricsObj | Add-Member -NotePropertyName $mk -NotePropertyValue $on
 }
 
